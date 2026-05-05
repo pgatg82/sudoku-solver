@@ -221,6 +221,18 @@
     #clear-nt-btn       { background: #9ca3af; color: #fff; }
     #clear-nt-btn:hover { background: #6b7280; }
 
+    /* Hidden Pair を探す / クリア */
+    #find-hp-btn        { background: #1565c0; color: #fff; }
+    #find-hp-btn:hover  { background: #0d47a1; }
+    #clear-hp-btn       { background: #9ca3af; color: #fff; }
+    #clear-hp-btn:hover { background: #6b7280; }
+
+    /* X-Wing を探す / クリア */
+    #find-xw-btn        { background: #f57f17; color: #fff; }
+    #find-xw-btn:hover  { background: #e65100; }
+    #clear-xw-btn       { background: #9ca3af; color: #fff; }
+    #clear-xw-btn:hover { background: #6b7280; }
+
     /* Locked Candidates: 予約成立マス（ティール）*/
     .lc-locked    { background: #E0F2F1 !important; box-shadow: inset 0 0 0 2px #00897B; }
     /* Locked Candidates: 除外可能マス（薄い赤枠）*/
@@ -245,6 +257,24 @@
     .nt-elim-cell { background: #FFEBEE !important; box-shadow: inset 0 0 0 2px #EF9A9A; }
     /* Naked Triple: 除外可能な候補数字を赤で示す */
     .candidates span.nt-elim {
+      color: #C62828;
+      font-weight: bold;
+    }
+
+    /* Hidden Pair: ペアマス（青枠）*/
+    .hp-cell { background: #E3F2FD !important; box-shadow: inset 0 0 0 2px #1E88E5; }
+    /* Hidden Pair: 除外可能な候補数字を赤で示す */
+    .candidates span.hp-elim {
+      color: #C62828;
+      font-weight: bold;
+    }
+
+    /* X-Wing: 4隅のマス（黄枠）*/
+    .xw-cell      { background: #FFF8E1 !important; box-shadow: inset 0 0 0 2px #FFB300; }
+    /* X-Wing: 除外可能マス（薄い赤枠）*/
+    .xw-elim-cell { background: #FFEBEE !important; box-shadow: inset 0 0 0 2px #EF9A9A; }
+    /* X-Wing: 除外可能な候補数字を赤で示す */
+    .candidates span.xw-elim {
       color: #C62828;
       font-weight: bold;
     }
@@ -287,6 +317,32 @@
     }
     #nt-summary.nt-found { color: #4a148c; }
     #nt-summary.nt-none  { color: #9ca3af; font-style: italic; }
+
+    /* Hidden Pair 検出結果サマリー */
+    #hp-summary {
+      margin-top: 6px;
+      font-size: 0.84rem;
+      text-align: center;
+      max-width: min(90vw, 450px);
+      min-height: 1.2em;
+      line-height: 1.6;
+      word-break: break-all;
+    }
+    #hp-summary.hp-found { color: #0d47a1; }
+    #hp-summary.hp-none  { color: #9ca3af; font-style: italic; }
+
+    /* X-Wing 検出結果サマリー */
+    #xw-summary {
+      margin-top: 6px;
+      font-size: 0.84rem;
+      text-align: center;
+      max-width: min(90vw, 450px);
+      min-height: 1.2em;
+      line-height: 1.6;
+      word-break: break-all;
+    }
+    #xw-summary.xw-found { color: #e65100; }
+    #xw-summary.xw-none  { color: #9ca3af; font-style: italic; }
 
     /* ペア検出結果サマリー */
     #pair-summary {
@@ -687,6 +743,10 @@
     <button id="clear-hs-btn">Hidden Singleをクリア</button>
     <button id="find-nt-btn">3国同盟を探す</button>
     <button id="clear-nt-btn">3国同盟をクリア</button>
+    <button id="find-hp-btn">Hidden Pairを探す</button>
+    <button id="clear-hp-btn">Hidden Pairをクリア</button>
+    <button id="find-xw-btn">X-Wingを探す</button>
+    <button id="clear-xw-btn">X-Wingをクリア</button>
     <button id="clear-btn">候補をクリア</button>
     <button id="reset-btn">リセット</button>
     <button id="read-btn">盤面を読み取る</button>
@@ -698,6 +758,8 @@
   <div id="lc-summary"></div>
   <div id="hs-summary"></div>
   <div id="nt-summary"></div>
+  <div id="hp-summary"></div>
+  <div id="xw-summary"></div>
   <p id="hint">「盤面を読み取る」はコンソールに配列を出力します</p>
 
   <!-- デバッグ: OCR で切り出した 81 セルのサムネイル一覧（JS で表示） -->
@@ -723,6 +785,8 @@
     let activePairs = [];
     let activeHS = [];   // Hidden Single 検出結果
     let activeNT = [];   // Naked Triple 検出結果
+    let activeHP = [];   // Hidden Pair 検出結果
+    let activeXW = [];   // X-Wing 検出結果
     const NP_COLORS = [
       { cls: 'np-1', label: '#F57C00' },
       { cls: 'np-2', label: '#7B1FA2' },
@@ -1524,6 +1588,308 @@
     }
 
     // ==========================================
+    // Hidden Pair 検出
+    // ==========================================
+
+    /*
+     * findHiddenPairs()
+     *
+     * ある行・列・ブロックの中で、数字A とBの候補マスが
+     * 完全に同じ2マスだけに限られる場合 → Hidden Pair。
+     * その2マスの A,B 以外の候補を「除外可能」としてマークする。
+     *
+     * ※ Naked Pair との違い:
+     *   Naked Pair  … 2マスの候補が {A,B} だけ
+     *   Hidden Pair … 2マスには他候補もあるが A,B はそこにしか入れない
+     *   （候補が {A,B} だけのケースは Naked Pair として既に検出されるため除外）
+     */
+    function findHiddenPairs() {
+      const hasAny = [...document.querySelectorAll('.candidates span')]
+        .some(s => s.textContent !== '');
+      if (!hasAny) { showStatus('先に「候補を表示」してください。', 'error'); return; }
+
+      const grid = readBoard(true);
+
+      // グループ定義
+      const groups = [];
+      for (let i = 0; i < 9; i++) {
+        groups.push({ type: 'row', idx: i,
+          cells: Array.from({length: 9}, (_, c) => [i, c]) });
+        groups.push({ type: 'col', idx: i,
+          cells: Array.from({length: 9}, (_, r) => [r, i]) });
+        const br = Math.floor(i / 3) * 3, bc = (i % 3) * 3;
+        groups.push({ type: 'block', idx: i,
+          cells: Array.from({length: 9}, (_, k) =>
+            [br + Math.floor(k / 3), bc + (k % 3)]) });
+      }
+
+      const seenKey = new Set();
+      const results = [];
+
+      for (const group of groups) {
+        // 各数字 → その数字を候補として持つマスのリスト
+        const digitCells = {};
+        for (let d = 1; d <= 9; d++) {
+          digitCells[d] = group.cells.filter(([r, c]) =>
+            getEffectiveCandidates(grid, r, c).has(d)
+          );
+        }
+
+        // C(9,2) = 36 通りの数字ペアを検査
+        for (let da = 1; da <= 8; da++) {
+          if (digitCells[da].length === 0 || digitCells[da].length > 2) continue;
+          for (let db = da + 1; db <= 9; db++) {
+            if (digitCells[db].length === 0 || digitCells[db].length > 2) continue;
+
+            // A,B の候補マスが完全に同じ2マスか
+            const ca = digitCells[da], cb = digitCells[db];
+            if (ca.length !== 2 || cb.length !== 2) continue;
+            if (ca[0][0] !== cb[0][0] || ca[0][1] !== cb[0][1] ||
+                ca[1][0] !== cb[1][0] || ca[1][1] !== cb[1][1]) continue;
+
+            const [[r0, c0], [r1, c1]] = ca;
+
+            // 重複排除
+            const cellKey = `${r0},${c0}|${r1},${c1}|${da},${db}`;
+            if (seenKey.has(cellKey)) continue;
+            seenKey.add(cellKey);
+
+            // 除外可能候補: 各マスの da,db 以外の候補
+            const pairSet = new Set([da, db]);
+            const elimA = [...getEffectiveCandidates(grid, r0, c0)]
+              .filter(d => !pairSet.has(d));
+            const elimB = [...getEffectiveCandidates(grid, r1, c1)]
+              .filter(d => !pairSet.has(d));
+
+            // elimA + elimB が 0 なら Naked Pair と同じ状況（除外済み）→ 除外可能がある場合のみ
+            if (elimA.length === 0 && elimB.length === 0) continue;
+
+            // グループ名
+            let groupName;
+            if (group.type === 'row')   groupName = `${r0 + 1}行目`;
+            else if (group.type === 'col')  groupName = `${c0 + 1}列目`;
+            else groupName = `${BLOCK_LABEL[Math.floor(r0/3)][Math.floor(c0/3)]}ブロック`;
+
+            results.push({ r0, c0, r1, c1, da, db, elimA, elimB, groupName });
+          }
+        }
+      }
+
+      clearHPHighlights();
+      activeHP = results;
+
+      if (results.length === 0) {
+        const summary = document.getElementById('hp-summary');
+        summary.textContent = 'Hidden Pairは見つかりませんでした。';
+        summary.className = 'hp-none';
+        return;
+      }
+
+      // ハイライト適用
+      for (const { r0, c0, r1, c1, da, db, elimA, elimB } of results) {
+        for (const [r, c] of [[r0, c0], [r1, c1]]) {
+          document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`)
+            ?.classList.add('hp-cell');
+        }
+        for (const d of elimA) {
+          document.querySelector(
+            `.candidates[data-row="${r0}"][data-col="${c0}"] span[data-num="${d}"]`
+          )?.classList.add('hp-elim');
+        }
+        for (const d of elimB) {
+          document.querySelector(
+            `.candidates[data-row="${r1}"][data-col="${c1}"] span[data-num="${d}"]`
+          )?.classList.add('hp-elim');
+        }
+      }
+
+      // サマリー
+      const summary = document.getElementById('hp-summary');
+      const lines = results.map(({ r0, c0, r1, c1, da, db, elimA, elimB, groupName }) => {
+        const totalElim = elimA.length + elimB.length;
+        return `${groupName} R${r0+1}C${c0+1},R${r1+1}C${c1+1}の{${da},${db}} → ${totalElim}個除外可能`;
+      });
+      summary.innerHTML = `<strong>${results.length}組</strong>のHidden Pairが見つかりました：<br>${lines.join('<br>')}`;
+      summary.className = 'hp-found';
+    }
+
+    function clearHPHighlights() {
+      document.querySelectorAll('.hp-cell').forEach(w => w.classList.remove('hp-cell'));
+      document.querySelectorAll('.candidates span.hp-elim').forEach(s => s.classList.remove('hp-elim'));
+      const summary = document.getElementById('hp-summary');
+      summary.textContent = '';
+      summary.className = '';
+      activeHP = [];
+    }
+
+    // ==========================================
+    // X-Wing 検出
+    // ==========================================
+
+    /*
+     * findXWing()
+     *
+     * 行バージョン:
+     *   数字 d について、候補マスがちょうど2列に限られる行が2つあり、
+     *   かつその2列が同じ → X-Wing。
+     *   その2列の他行にある d の候補を除外できる。
+     *
+     * 列バージョン:
+     *   数字 d について、候補マスがちょうど2行に限られる列が2つあり、
+     *   かつその2行が同じ → X-Wing（転置）。
+     */
+    function findXWing() {
+      const hasAny = [...document.querySelectorAll('.candidates span')]
+        .some(s => s.textContent !== '');
+      if (!hasAny) { showStatus('先に「候補を表示」してください。', 'error'); return; }
+
+      const grid = readBoard(true);
+      const seenKey = new Set();
+      const results = [];
+
+      for (let digit = 1; digit <= 9; digit++) {
+        // ── 行バージョン ──
+        // 各行で digit の候補列インデックスを収集
+        const rowCols = [];
+        for (let r = 0; r < 9; r++) {
+          const cols = [];
+          for (let c = 0; c < 9; c++) {
+            if (getEffectiveCandidates(grid, r, c).has(digit)) cols.push(c);
+          }
+          rowCols.push(cols); // index r → cols
+        }
+        // ちょうど2列の行を列挙し、C(n,2) で組み合わせを検査
+        const twoColRows = rowCols
+          .map((cols, r) => ({ r, cols }))
+          .filter(x => x.cols.length === 2);
+        for (let a = 0; a < twoColRows.length - 1; a++) {
+          for (let b = a + 1; b < twoColRows.length; b++) {
+            const { r: r1, cols: cols1 } = twoColRows[a];
+            const { r: r2, cols: cols2 } = twoColRows[b];
+            if (cols1[0] !== cols2[0] || cols1[1] !== cols2[1]) continue;
+            const [ca, cb] = cols1;
+
+            const key = `row:${digit}:${r1},${r2}:${ca},${cb}`;
+            if (seenKey.has(key)) continue;
+            seenKey.add(key);
+
+            // 除外対象: ca列・cb列の r1,r2 以外の行で digit を候補に持つマス
+            const elimCells = [];
+            for (let r = 0; r < 9; r++) {
+              if (r === r1 || r === r2) continue;
+              for (const c of [ca, cb]) {
+                if (getEffectiveCandidates(grid, r, c).has(digit)) {
+                  elimCells.push({ r, c });
+                }
+              }
+            }
+            if (elimCells.length === 0) continue;
+
+            results.push({
+              digit,
+              wingCells: [[r1, ca], [r1, cb], [r2, ca], [r2, cb]],
+              elimCells,
+              desc: `数字${digit}: ${r1+1}行目・${r2+1}行目の${ca+1}列,${cb+1}列でX-Wing → ${elimCells.length}マスから除外可能`,
+            });
+          }
+        }
+
+        // ── 列バージョン ──
+        const colRows = [];
+        for (let c = 0; c < 9; c++) {
+          const rows = [];
+          for (let r = 0; r < 9; r++) {
+            if (getEffectiveCandidates(grid, r, c).has(digit)) rows.push(r);
+          }
+          colRows.push(rows);
+        }
+        const twoRowCols = colRows
+          .map((rows, c) => ({ c, rows }))
+          .filter(x => x.rows.length === 2);
+        for (let a = 0; a < twoRowCols.length - 1; a++) {
+          for (let b = a + 1; b < twoRowCols.length; b++) {
+            const { c: c1, rows: rows1 } = twoRowCols[a];
+            const { c: c2, rows: rows2 } = twoRowCols[b];
+            if (rows1[0] !== rows2[0] || rows1[1] !== rows2[1]) continue;
+            const [ra, rb] = rows1;
+
+            const key = `col:${digit}:${c1},${c2}:${ra},${rb}`;
+            if (seenKey.has(key)) continue;
+            seenKey.add(key);
+
+            // 除外対象: ra行・rb行の c1,c2 以外の列で digit を候補に持つマス
+            const elimCells = [];
+            for (let c = 0; c < 9; c++) {
+              if (c === c1 || c === c2) continue;
+              for (const r of [ra, rb]) {
+                if (getEffectiveCandidates(grid, r, c).has(digit)) {
+                  elimCells.push({ r, c });
+                }
+              }
+            }
+            if (elimCells.length === 0) continue;
+
+            results.push({
+              digit,
+              wingCells: [[ra, c1], [ra, c2], [rb, c1], [rb, c2]],
+              elimCells,
+              desc: `数字${digit}: ${c1+1}列目・${c2+1}列目の${ra+1}行,${rb+1}行でX-Wing → ${elimCells.length}マスから除外可能`,
+            });
+          }
+        }
+      }
+
+      clearXWHighlights();
+      activeXW = results;
+
+      if (results.length === 0) {
+        const summary = document.getElementById('xw-summary');
+        summary.textContent = 'X-Wingは見つかりませんでした。';
+        summary.className = 'xw-none';
+        return;
+      }
+
+      // ハイライト適用
+      for (const { digit, wingCells, elimCells } of results) {
+        for (const [r, c] of wingCells) {
+          const w = document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`);
+          if (w && !w.classList.contains('xw-elim-cell')) w.classList.add('xw-cell');
+        }
+        for (const { r, c } of elimCells) {
+          const w = document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`);
+          if (w) {
+            w.classList.remove('xw-cell');
+            w.classList.add('xw-elim-cell');
+          }
+          const span = document.querySelector(
+            `.candidates[data-row="${r}"][data-col="${c}"] span[data-num="${digit}"]`
+          );
+          if (span) span.classList.add('xw-elim');
+        }
+      }
+
+      // サマリー
+      const summary = document.getElementById('xw-summary');
+      summary.innerHTML =
+        `<strong>${results.length}個</strong>のX-Wingが見つかりました：<br>` +
+        `<span style="font-size:0.78em;line-height:1.8">${results.map(r => r.desc).join('<br>')}</span>`;
+      summary.className = 'xw-found';
+    }
+
+    function clearXWHighlights() {
+      document.querySelectorAll('.xw-cell, .xw-elim-cell').forEach(w =>
+        w.classList.remove('xw-cell', 'xw-elim-cell')
+      );
+      document.querySelectorAll('.candidates span.xw-elim').forEach(s =>
+        s.classList.remove('xw-elim')
+      );
+      const summary = document.getElementById('xw-summary');
+      summary.textContent = '';
+      summary.className = '';
+      activeXW = [];
+    }
+
+    // ==========================================
     // 確定マス自動入力（Step 3 新規追加）
     // ==========================================
 
@@ -1639,6 +2005,8 @@
       clearLCHighlights();
       clearHSHighlights();
       clearNTHighlights();
+      clearHPHighlights();
+      clearXWHighlights();
       clearCandidates();
       showStatus('', '');
     }
@@ -2238,6 +2606,8 @@
       clearLCHighlights();
       clearHSHighlights();
       clearNTHighlights();
+      clearHPHighlights();
+      clearXWHighlights();
       clearCandidates();
 
       let count = 0;
@@ -2305,6 +2675,10 @@
     document.getElementById('clear-hs-btn')    .addEventListener('click', clearHSHighlights);
     document.getElementById('find-nt-btn')     .addEventListener('click', findNakedTriples);
     document.getElementById('clear-nt-btn')    .addEventListener('click', clearNTHighlights);
+    document.getElementById('find-hp-btn')     .addEventListener('click', findHiddenPairs);
+    document.getElementById('clear-hp-btn')    .addEventListener('click', clearHPHighlights);
+    document.getElementById('find-xw-btn')     .addEventListener('click', findXWing);
+    document.getElementById('clear-xw-btn')    .addEventListener('click', clearXWHighlights);
     document.getElementById('clear-btn')       .addEventListener('click', clearCandidates);
     document.getElementById('reset-btn')   .addEventListener('click', resetBoard);
     document.getElementById('read-btn')    .addEventListener('click', () => readBoard(false));
