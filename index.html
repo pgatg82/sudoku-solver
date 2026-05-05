@@ -1,0 +1,1819 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数独補助ツール</title>
+  <!-- Tesseract.js: OCR ライブラリ（Step 5a で使用、CDN から読み込む） -->
+  <script src="https://unpkg.com/tesseract.js@5/dist/tesseract.min.js" defer></script>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #f0f2f5;
+      font-family: sans-serif;
+      padding: 24px 16px;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      color: #333;
+      margin-bottom: 24px;
+      letter-spacing: 0.05em;
+    }
+
+    /* 盤面コンテナ: 最大450px、横幅の90%のどちらか小さい方 */
+    #board {
+      --grid-size: min(90vw, 450px);
+      width: var(--grid-size);
+      height: var(--grid-size);
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      grid-template-rows: repeat(9, 1fr);
+    }
+
+    /* セルのラッパー（グリッドアイテム、ボーダー担当） */
+    .cell-wrapper {
+      position: relative;
+      background: #fff;
+    }
+
+    /* フォーカス中のラッパーは背景色を変える */
+    .cell-wrapper:focus-within {
+      background: #dbeafe;
+    }
+
+    /* 各マス（input要素）: ラッパーいっぱいに絶対配置 */
+    .cell {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      text-align: center;
+      font-size: clamp(16px, 5vw, 26px);
+      font-weight: bold;
+      /* 手入力の数字は黒 */
+      color: #222;
+      background: transparent;
+      border: none;
+      outline: none;
+      cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+      border-radius: 0;
+      z-index: 2;
+    }
+
+    /* 自動入力された数字は青で区別する */
+    .cell.auto-filled {
+      color: #2196f3;
+    }
+
+    /*
+     * 候補オーバーレイ（3×3の小グリッド）
+     * pointer-events: none でコンテナ自体はクリックを透過させる。
+     * 各 span は pointer-events: auto で個別にクリックを受け取る。
+     */
+    .candidates {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    /* 候補の各数字（1〜9それぞれに span 1つ） */
+    .candidates span {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(7px, 1.6vw, 10px);
+      color: #999;
+      line-height: 1;
+      /* クリック・タップを受け取る */
+      pointer-events: auto;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      border-radius: 3px;
+      transition: background 0.1s;
+    }
+    .candidates span:hover { background: rgba(0,0,0,0.06); }
+
+    /* 除外済み候補: 取り消し線 + 薄いグレー */
+    .candidates span.excluded {
+      text-decoration: line-through;
+      color: #d1d5db;
+    }
+
+    /* 残り1候補のマス: 薄い黄色でハイライト */
+    .cell-wrapper.single-remaining {
+      background: #fef9c3;
+    }
+    .cell-wrapper.single-remaining:focus-within {
+      background: #fde68a;
+    }
+
+    /* ボタン群のレイアウト */
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+      margin-top: 24px;
+    }
+
+    button {
+      padding: 10px 20px;
+      font-size: 0.9rem;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+      transition: background 0.15s;
+    }
+
+    /* 候補を表示 */
+    #show-btn        { background: #16a34a; color: #fff; }
+    #show-btn:hover  { background: #15803d; }
+
+    /* 確定マス自動入力 */
+    #auto-btn        { background: #7c3aed; color: #fff; }
+    #auto-btn:hover  { background: #6d28d9; }
+
+    /* 候補をクリア */
+    #clear-btn       { background: #9ca3af; color: #fff; }
+    #clear-btn:hover { background: #6b7280; }
+
+    /* 残り1候補を確定 */
+    #fill-single-btn       { background: #d97706; color: #fff; }
+    #fill-single-btn:hover { background: #b45309; }
+
+    /* リセット */
+    #reset-btn       { background: #dc2626; color: #fff; }
+    #reset-btn:hover { background: #b91c1c; }
+
+    /* 盤面を読み取る（開発用） */
+    #read-btn        { background: #2563eb; color: #fff; }
+    #read-btn:hover  { background: #1d4ed8; }
+
+    /* ペアを探す / クリア */
+    #find-pairs-btn        { background: #ea580c; color: #fff; }
+    #find-pairs-btn:hover  { background: #c2410c; }
+    #clear-pairs-btn       { background: #9ca3af; color: #fff; }
+    #clear-pairs-btn:hover { background: #6b7280; }
+
+    /* Naked Pair ハイライト（5色）*/
+    .np-1 { background: #FFF3E0 !important; box-shadow: inset 0 0 0 2px #F57C00; }
+    .np-2 { background: #F3E5F5 !important; box-shadow: inset 0 0 0 2px #7B1FA2; }
+    .np-3 { background: #E8F5E9 !important; box-shadow: inset 0 0 0 2px #388E3C; }
+    .np-4 { background: #E3F2FD !important; box-shadow: inset 0 0 0 2px #1565C0; }
+    .np-5 { background: #FCE4EC !important; box-shadow: inset 0 0 0 2px #C62828; }
+
+    /* ペアの範囲ラベル（マス左上に小さく表示） */
+    .naked-pair-label {
+      position: absolute;
+      top: 1px;
+      left: 1px;
+      font-size: clamp(4px, 0.9vw, 6px);
+      font-weight: bold;
+      color: #fff;
+      padding: 0 2px;
+      border-radius: 2px;
+      pointer-events: none;
+      z-index: 4;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+
+    /* ペア検出結果サマリー */
+    #pair-summary {
+      margin-top: 8px;
+      font-size: 0.84rem;
+      text-align: center;
+      max-width: min(90vw, 450px);
+      min-height: 1.2em;
+      line-height: 1.6;
+      word-break: break-all;
+    }
+    #pair-summary.pair-found { color: #92400e; }
+    #pair-summary.pair-none  { color: #9ca3af; font-style: italic; }
+
+    /* ステータス表示エリア */
+    #status {
+      margin-top: 14px;
+      font-size: 0.9rem;
+      min-height: 1.5em;
+      text-align: center;
+      max-width: min(90vw, 450px);
+    }
+    #status.success { color: #16a34a; font-weight: bold; }
+    #status.error   { color: #dc2626; font-weight: bold; }
+    #status.info    { color: #2563eb; }
+
+    /* 一括入力エリア（盤面の上） */
+    .import-area {
+      width: min(90vw, 450px);
+      margin-bottom: 20px;
+    }
+
+    .import-area label {
+      display: block;
+      font-size: 0.8rem;
+      color: #666;
+      margin-bottom: 5px;
+    }
+
+    #board-str {
+      width: 100%;
+      font-family: monospace;
+      font-size: 0.82rem;
+      padding: 8px 10px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      /* 折り返しなし・横スクロール */
+      white-space: nowrap;
+      overflow-x: auto;
+      resize: none;
+      display: block;
+      color: #333;
+      background: #fff;
+    }
+    #board-str:focus {
+      outline: 2px solid #2563eb;
+      border-color: transparent;
+    }
+
+    .import-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    /* 文字列から読込 */
+    #load-str-btn       { background: #0891b2; color: #fff; }
+    #load-str-btn:hover { background: #0e7490; }
+
+    /* 現在の盤面を文字列化 */
+    #save-str-btn       { background: #0891b2; color: #fff; }
+    #save-str-btn:hover { background: #0e7490; }
+
+    /* サンプル問題を読み込む */
+    #sample-btn         { background: #d97706; color: #fff; }
+    #sample-btn:hover   { background: #b45309; }
+
+    #hint {
+      margin-top: 8px;
+      font-size: 0.75rem;
+      color: #bbb;
+    }
+
+    /* ── OCR エリア（Step 5a） ── */
+    .ocr-area {
+      width: min(90vw, 450px);
+      margin-bottom: 20px;
+    }
+
+    /* ドロップゾーン：クリックでファイル選択、またはドラッグ＆ドロップ */
+    #drop-zone {
+      position: relative;
+      border: 2px dashed #94a3b8;
+      border-radius: 10px;
+      padding: 18px 16px;
+      text-align: center;
+      cursor: pointer;
+      background: #f8fafc;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    #drop-zone:hover,
+    #drop-zone.drag-over {
+      border-color: #2563eb;
+      background: #eff6ff;
+    }
+    /* ファイル入力を透明でゾーン全体に重ねる */
+    #drop-zone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+    #drop-text {
+      font-size: 0.88rem;
+      color: #64748b;
+      pointer-events: none;
+    }
+
+    /* 画像選択後のプレビュー・進捗・やり直しボタン */
+    #ocr-controls {
+      display: none; /* JS で flex に切り替える */
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    #ocr-preview {
+      max-width: 100%;
+      max-height: 160px;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+      object-fit: contain;
+    }
+    #ocr-progress-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    #ocr-progress {
+      flex: 1;
+      height: 8px;
+      accent-color: #7c3aed;
+    }
+    #ocr-progress-text {
+      font-size: 0.8rem;
+      color: #64748b;
+      white-space: nowrap;
+      min-width: 3.5em;
+    }
+
+    #ocr-retry-btn          { background: #7c3aed; color: #fff; }
+    #ocr-retry-btn:hover    { background: #6d28d9; }
+    #ocr-retry-btn:disabled { background: #c4b5fd; cursor: not-allowed; }
+
+    /* 空白判定閾値スライダー */
+    #threshold-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: #555;
+    }
+    #threshold-row label { white-space: nowrap; }
+    #dark-threshold {
+      flex: 1;
+      accent-color: #7c3aed;
+      cursor: pointer;
+    }
+    #threshold-display {
+      min-width: 3.5em;
+      font-family: monospace;
+      font-weight: bold;
+      color: #7c3aed;
+      text-align: right;
+    }
+
+    /* 切り出し位置調整スライダー群 */
+    #crop-controls {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+    #crop-controls h3 {
+      font-size: 0.82rem;
+      color: #334155;
+      font-weight: bold;
+      margin-bottom: 2px;
+    }
+    .crop-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: #555;
+    }
+    .crop-row label {
+      white-space: nowrap;
+      min-width: 9.5em;
+    }
+    .crop-row input[type="range"] {
+      flex: 1;
+      accent-color: #0891b2;
+      cursor: pointer;
+    }
+    .crop-val {
+      min-width: 3.5em;
+      font-family: monospace;
+      font-weight: bold;
+      color: #0891b2;
+      text-align: right;
+    }
+    #crop-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+      flex-wrap: wrap;
+    }
+    #auto-detect-btn {
+      background: #0891b2;
+      color: #fff;
+      padding: 6px 14px;
+      font-size: 0.8rem;
+    }
+    #auto-detect-btn:hover { background: #0e7490; }
+    #crop-reset-btn {
+      background: #94a3b8;
+      color: #fff;
+      padding: 6px 14px;
+      font-size: 0.8rem;
+    }
+    #crop-reset-btn:hover { background: #64748b; }
+
+    /* グリッドオーバーレイプレビュー（元画像 + 赤いグリッド線） */
+    #grid-preview {
+      max-width: 100%;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+      display: none;
+      margin-top: 4px;
+    }
+
+    /* PSM 切り替えラジオボタン行 */
+    #psm-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.8rem;
+      color: #555;
+      flex-wrap: wrap;
+    }
+    #psm-row label { white-space: nowrap; cursor: pointer; }
+    #psm-row input[type="radio"] { accent-color: #7c3aed; cursor: pointer; }
+
+    /* ── デバッグ: 切り出しセル一覧（Step 5a）── */
+    #debug-section {
+      display: none; /* OCR 実行後に JS で表示 */
+      width: min(90vw, 450px);
+      margin-top: 32px;
+    }
+    #debug-section h2 {
+      font-size: 0.95rem;
+      color: #64748b;
+      text-align: center;
+      margin-bottom: 10px;
+      letter-spacing: 0.04em;
+    }
+    /* セルサムネイルの 9×9 グリッド */
+    #debug-cells {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      width: 100%;
+      aspect-ratio: 1;
+    }
+    .debug-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      overflow: hidden;
+      background: #fff;
+    }
+    /* セルの canvas（サムネイル画像） */
+    .debug-cell canvas {
+      width: 100%;
+      aspect-ratio: 1;
+      display: block;
+    }
+    /* OCR 結果ラベル */
+    .debug-cell span {
+      font-size: clamp(5px, 1.2vw, 8px);
+      font-weight: bold;
+      line-height: 1.2;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>数独補助ツール</h1>
+
+  <!-- OCR エリア（Step 5a: 画像から盤面を読み取る） -->
+  <div class="ocr-area">
+    <!-- クリックまたはドラッグ＆ドロップで画像を受け付ける -->
+    <div id="drop-zone">
+      <span id="drop-text">📷 数独画像をここにドロップ、またはクリックして選択</span>
+      <input type="file" id="img-input" accept="image/*">
+    </div>
+    <!-- 画像選択後に表示するプレビュー・進捗・やり直しボタン -->
+    <div id="ocr-controls">
+      <img id="ocr-preview" alt="アップロードした数独画像のプレビュー">
+      <div id="ocr-progress-row">
+        <progress id="ocr-progress" max="81" value="0"></progress>
+        <span id="ocr-progress-text"></span>
+      </div>
+      <!-- 空白判定の閾値スライダー（OCR 後にリアルタイムで再判定できる） -->
+      <div id="threshold-row">
+        <label for="dark-threshold">空白判定（暗ピクセル率）:</label>
+        <input type="range" id="dark-threshold" min="0.5" max="15" step="0.5" value="2">
+        <span id="threshold-display">2.0%</span>
+      </div>
+      <!-- 切り出し位置調整（Step A） -->
+      <div id="crop-controls">
+        <h3>切り出し位置調整</h3>
+        <div class="crop-row">
+          <label for="crop-ox">左オフセット</label>
+          <input type="range" id="crop-ox" min="0" max="100" step="1" value="0">
+          <span class="crop-val" id="crop-ox-val">0px</span>
+        </div>
+        <div class="crop-row">
+          <label for="crop-oy">上オフセット</label>
+          <input type="range" id="crop-oy" min="0" max="100" step="1" value="0">
+          <span class="crop-val" id="crop-oy-val">0px</span>
+        </div>
+        <div class="crop-row">
+          <label for="crop-tr">右トリミング</label>
+          <input type="range" id="crop-tr" min="0" max="100" step="1" value="0">
+          <span class="crop-val" id="crop-tr-val">0px</span>
+        </div>
+        <div class="crop-row">
+          <label for="crop-tb">下トリミング</label>
+          <input type="range" id="crop-tb" min="0" max="100" step="1" value="0">
+          <span class="crop-val" id="crop-tb-val">0px</span>
+        </div>
+        <div class="crop-row">
+          <label for="crop-gap">セル間隔補正</label>
+          <input type="range" id="crop-gap" min="-5" max="5" step="0.5" value="0">
+          <span class="crop-val" id="crop-gap-val">0px</span>
+        </div>
+        <div id="crop-actions">
+          <button id="auto-detect-btn">自動外枠検出</button>
+          <button id="crop-reset-btn">リセット</button>
+        </div>
+      </div>
+      <!-- PSM 切り替え: PSM10=1文字モード（デフォルト）, PSM8=単語モード -->
+      <div id="psm-row">
+        <span>認識モード:</span>
+        <label><input type="radio" name="psm" value="10" checked> PSM10（1文字）</label>
+        <label><input type="radio" name="psm" value="8"> PSM8（単語）</label>
+      </div>
+      <button id="ocr-retry-btn" disabled>認識やり直し</button>
+    </div>
+  </div>
+
+  <!-- 一括入力エリア（盤面の上に配置） -->
+  <div class="import-area">
+    <label for="board-str">81文字で盤面を入力（1〜9 = 数字、. または 0 = 空マス）</label>
+    <textarea id="board-str" rows="2" wrap="off" spellcheck="false"
+      placeholder="例: ...26.7.168..7..9.19...45..82.1...4...46.2.9...5...3.28..9.3....74.4..5..3673.18.."></textarea>
+    <div class="import-btns">
+      <button id="load-str-btn">文字列から読込</button>
+      <button id="save-str-btn">現在の盤面を文字列化</button>
+      <button id="sample-btn">サンプル問題を読み込む</button>
+    </div>
+  </div>
+
+  <div id="board"></div>
+
+  <div class="controls">
+    <button id="show-btn">候補を表示</button>
+    <button id="auto-btn">確定マス自動入力</button>
+    <button id="fill-single-btn">残り1候補を確定</button>
+    <button id="find-pairs-btn">ペアを探す</button>
+    <button id="clear-pairs-btn">ペアをクリア</button>
+    <button id="clear-btn">候補をクリア</button>
+    <button id="reset-btn">リセット</button>
+    <button id="read-btn">盤面を読み取る</button>
+  </div>
+
+  <!-- 自動入力の結果・矛盾検知のメッセージを表示する -->
+  <p id="status"></p>
+  <div id="pair-summary"></div>
+  <p id="hint">「盤面を読み取る」はコンソールに配列を出力します</p>
+
+  <!-- デバッグ: OCR で切り出した 81 セルのサムネイル一覧（JS で表示） -->
+  <div id="debug-section">
+    <h2>🔍 切り出し位置確認（赤線＝グリッド）</h2>
+    <canvas id="grid-preview"></canvas>
+    <h2 style="margin-top:16px">🔍 セルサムネイル一覧（OCR 結果）</h2>
+    <div id="debug-cells"></div>
+  </div>
+
+  <script>
+    // ==========================================
+    // 除外候補データ（×印管理）
+    // ==========================================
+
+    // excludedCandidates[r][c] = Set<number>
+    // 「リセット」でのみクリア。「候補をクリア」「候補を再計算」では消えない。
+    const excludedCandidates = Array.from({length: 9}, () =>
+      Array.from({length: 9}, () => new Set())
+    );
+
+    // Naked Pair ハイライト用データ
+    let activePairs = [];
+    const NP_COLORS = [
+      { cls: 'np-1', label: '#F57C00' },
+      { cls: 'np-2', label: '#7B1FA2' },
+      { cls: 'np-3', label: '#388E3C' },
+      { cls: 'np-4', label: '#1565C0' },
+      { cls: 'np-5', label: '#C62828' },
+    ];
+
+    // ==========================================
+    // 盤面の生成（Step 1）
+    // ==========================================
+
+    // 9×9のセルを生成して #board に追加する
+    function createBoard() {
+      const boardEl = document.getElementById('board');
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          boardEl.appendChild(createCell(row, col));
+        }
+      }
+    }
+
+    // 1マス分の DOM を作成して返す
+    // 構造: .cell-wrapper > (input.cell + .candidates > span×9)
+    function createCell(row, col) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'cell-wrapper';
+      wrapper.dataset.row = row;
+      wrapper.dataset.col = col;
+      applyBorderStyle(wrapper, row, col);
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 1;
+      input.className = 'cell';
+      input.placeholder = ' ';
+      input.dataset.row = row;
+      input.dataset.col = col;
+      input.inputMode = 'numeric';
+      input.autocomplete = 'off';
+      input.setAttribute('autocorrect', 'off');
+      input.setAttribute('autocapitalize', 'off');
+      input.setAttribute('spellcheck', 'false');
+      input.addEventListener('input', handleCellInput);
+
+      const candidatesEl = document.createElement('div');
+      candidatesEl.className = 'candidates';
+      candidatesEl.dataset.row = row;
+      candidatesEl.dataset.col = col;
+      for (let n = 1; n <= 9; n++) {
+        const span = document.createElement('span');
+        span.dataset.num = n;
+        // mousedown で preventDefault → input へのフォーカス移動を防ぐ
+        span.addEventListener('mousedown', e => e.preventDefault());
+        span.addEventListener('click', e => {
+          e.stopPropagation();
+          if (!span.textContent) return; // 候補が表示されていないマスは無視
+          toggleExcluded(row, col, n);
+        });
+        candidatesEl.appendChild(span);
+      }
+
+      wrapper.appendChild(input);
+      wrapper.appendChild(candidatesEl);
+      return wrapper;
+    }
+
+    // ==========================================
+    // 境界線スタイル（Step 1）
+    // ==========================================
+
+    // 3×3ブロックの区切りを太い線で表現する
+    function applyBorderStyle(el, row, col) {
+      const thin  = '1px solid #bbb';
+      const thick = '3px solid #222';
+      el.style.borderTop    = (row % 3 === 0) ? thick : thin;
+      el.style.borderLeft   = (col % 3 === 0) ? thick : thin;
+      el.style.borderBottom = (row === 8)      ? thick : thin;
+      el.style.borderRight  = (col === 8)      ? thick : thin;
+    }
+
+    // ==========================================
+    // 入力バリデーション（Step 1）
+    // ==========================================
+
+    // 入力値が 1〜9 でなければ消去する
+    // 手動で上書きしたときは auto-filled クラスも除去する
+    function handleCellInput(e) {
+      const val = e.target.value;
+      if (val !== '' && !/^[1-9]$/.test(val)) {
+        e.target.value = '';
+      }
+      // 手動入力とみなして自動入力フラグを外す
+      e.target.classList.remove('auto-filled');
+    }
+
+    // ==========================================
+    // 盤面の読み取り（Step 1）
+    // ==========================================
+
+    // 現在の盤面を 9×9 の 2 次元配列として返す（空マス = 0）
+    // silent = true のときはコンソール出力をスキップする
+    function readBoard(silent = false) {
+      const board = [];
+      for (let row = 0; row < 9; row++) {
+        const rowData = [];
+        for (let col = 0; col < 9; col++) {
+          const input = document.querySelector(
+            `.cell[data-row="${row}"][data-col="${col}"]`
+          );
+          const num = parseInt(input.value, 10);
+          rowData.push(isNaN(num) ? 0 : num);
+        }
+        board.push(rowData);
+      }
+      if (!silent) {
+        console.log('=== 盤面データ (空マス=0) ===');
+        console.table(board);
+        console.log('配列形式:', JSON.stringify(board));
+      }
+      return board;
+    }
+
+    // ==========================================
+    // 候補計算ロジック（Step 2）
+    // ==========================================
+
+    // マス (r, c) に入りうる数字の Set を返す
+    // 同じ行・列・3×3ブロックに既にある数字を除外した 1〜9 の残り
+    function getCandidates(grid, r, c) {
+      if (grid[r][c] !== 0) return new Set();
+
+      const used = new Set();
+
+      for (let col = 0; col < 9; col++) {
+        if (grid[r][col] !== 0) used.add(grid[r][col]);
+      }
+      for (let row = 0; row < 9; row++) {
+        if (grid[row][c] !== 0) used.add(grid[row][c]);
+      }
+
+      const blockRow = Math.floor(r / 3) * 3;
+      const blockCol = Math.floor(c / 3) * 3;
+      for (let dr = 0; dr < 3; dr++) {
+        for (let dc = 0; dc < 3; dc++) {
+          const n = grid[blockRow + dr][blockCol + dc];
+          if (n !== 0) used.add(n);
+        }
+      }
+
+      const candidates = new Set();
+      for (let n = 1; n <= 9; n++) {
+        if (!used.has(n)) candidates.add(n);
+      }
+      return candidates;
+    }
+
+    // ==========================================
+    // 候補の表示・クリア（Step 2）
+    // ==========================================
+
+    // 1マス分の候補 span を描画する（ルール候補 + 除外状態を反映）
+    function renderCandidateSpans(candidatesEl, row, col, cands) {
+      candidatesEl.querySelectorAll('span').forEach(span => {
+        const n = parseInt(span.dataset.num, 10);
+        if (cands.has(n)) {
+          span.textContent = String(n);
+          span.classList.toggle('excluded', excludedCandidates[row][col].has(n));
+        } else {
+          span.textContent = '';
+          span.classList.remove('excluded');
+        }
+      });
+    }
+
+    // 全空きマスの候補を計算し、オーバーレイに書き込む
+    function showCandidates() {
+      const grid = readBoard(true);
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          const candidatesEl = document.querySelector(
+            `.candidates[data-row="${row}"][data-col="${col}"]`
+          );
+          if (grid[row][col] !== 0) {
+            candidatesEl.querySelectorAll('span').forEach(s => {
+              s.textContent = '';
+              s.classList.remove('excluded');
+            });
+            continue;
+          }
+          renderCandidateSpans(candidatesEl, row, col, getCandidates(grid, row, col));
+        }
+      }
+      updateSingleHighlights();
+    }
+
+    // 全マスの候補オーバーレイを空にする（×情報は消さない）
+    function clearCandidates() {
+      document.querySelectorAll('.candidates span').forEach(span => {
+        span.textContent = '';
+        span.classList.remove('excluded');
+      });
+      document.querySelectorAll('.cell-wrapper').forEach(w =>
+        w.classList.remove('single-remaining')
+      );
+    }
+
+    // 候補の×をトグルし、その場で再描画する
+    function toggleExcluded(row, col, num) {
+      const s = excludedCandidates[row][col];
+      if (s.has(num)) s.delete(num); else s.add(num);
+
+      const grid = readBoard(true);
+      const candidatesEl = document.querySelector(
+        `.candidates[data-row="${row}"][data-col="${col}"]`
+      );
+      renderCandidateSpans(candidatesEl, row, col, getCandidates(grid, row, col));
+      updateSingleHighlights();
+    }
+
+    // 除外後の残り候補が1つのマスを黄色ハイライトする
+    function updateSingleHighlights() {
+      document.querySelectorAll('.cell-wrapper').forEach(wrapper => {
+        const spans = wrapper.querySelectorAll('.candidates span');
+        const remaining = [...spans].filter(s => s.textContent && !s.classList.contains('excluded'));
+        wrapper.classList.toggle('single-remaining', remaining.length === 1);
+      });
+    }
+
+    // 残り1候補のマスを全て確定する
+    function fillSingleRemaining() {
+      let count = 0;
+      document.querySelectorAll('.cell-wrapper.single-remaining').forEach(wrapper => {
+        const row = parseInt(wrapper.dataset.row);
+        const col = parseInt(wrapper.dataset.col);
+        const span = [...wrapper.querySelectorAll('.candidates span')]
+          .find(s => s.textContent && !s.classList.contains('excluded'));
+        if (!span) return;
+        fillCell(row, col, parseInt(span.textContent));
+        excludedCandidates[row][col].clear();
+        count++;
+      });
+      if (count > 0) {
+        showStatus(`${count} マスを確定しました。`, 'success');
+        showCandidates();
+      } else {
+        showStatus('残り1候補のマスはありません。', 'info');
+      }
+    }
+
+    // ==========================================
+    // Naked Pair 検出・ハイライト
+    // ==========================================
+
+    // 除外済み候補を除いた「実効候補」を返す
+    function getEffectiveCandidates(grid, r, c) {
+      if (grid[r][c] !== 0) return new Set();
+      const raw  = getCandidates(grid, r, c);
+      const excl = excludedCandidates[r][c];
+      return new Set([...raw].filter(n => !excl.has(n)));
+    }
+
+    function setsEqual(a, b) {
+      if (a.size !== b.size) return false;
+      return [...a].every(n => b.has(n));
+    }
+
+    function findNakedPairs() {
+      const hasAny = [...document.querySelectorAll('.candidates span')]
+        .some(s => s.textContent !== '');
+      if (!hasAny) {
+        showStatus('先に「候補を表示」してください。', 'error');
+        return;
+      }
+
+      const grid  = readBoard(true);
+      const pairs = [];
+      const seen  = new Set(); // セルペアの重複排除
+
+      function checkGroup(cells, scopeLabel) {
+        const twoOnly = cells
+          .map(({r, c}) => ({ r, c, cands: getEffectiveCandidates(grid, r, c) }))
+          .filter(x => x.cands.size === 2);
+
+        for (let i = 0; i < twoOnly.length; i++) {
+          for (let j = i + 1; j < twoOnly.length; j++) {
+            if (!setsEqual(twoOnly[i].cands, twoOnly[j].cands)) continue;
+            const key = [[twoOnly[i].r, twoOnly[i].c], [twoOnly[j].r, twoOnly[j].c]]
+              .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+              .map(([r, c]) => `${r},${c}`).join('|');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            pairs.push({
+              cells: [{ r: twoOnly[i].r, c: twoOnly[i].c },
+                      { r: twoOnly[j].r, c: twoOnly[j].c }],
+              nums : [...twoOnly[i].cands].sort((a, b) => a - b),
+              scope: scopeLabel,
+            });
+          }
+        }
+      }
+
+      // 行
+      for (let r = 0; r < 9; r++)
+        checkGroup(Array.from({length: 9}, (_, c) => ({r, c})), `行${r + 1}`);
+      // 列
+      for (let c = 0; c < 9; c++)
+        checkGroup(Array.from({length: 9}, (_, r) => ({r, c})), `列${c + 1}`);
+      // ブロック
+      const bnames = [['左上','中上','右上'],['左中','中央','右中'],['左下','中下','右下']];
+      for (let br = 0; br < 3; br++)
+        for (let bc = 0; bc < 3; bc++) {
+          const cells = [];
+          for (let dr = 0; dr < 3; dr++)
+            for (let dc = 0; dc < 3; dc++)
+              cells.push({ r: br * 3 + dr, c: bc * 3 + dc });
+          checkGroup(cells, `枠${bnames[br][bc]}`);
+        }
+
+      clearPairHighlights();
+      activePairs = pairs;
+
+      pairs.forEach((pair, idx) => {
+        const color = NP_COLORS[idx % NP_COLORS.length];
+        pair.cells.forEach(({ r, c }) => {
+          const wrapper = document.querySelector(
+            `.cell-wrapper[data-row="${r}"][data-col="${c}"]`
+          );
+          wrapper.classList.add(color.cls);
+          const lbl = document.createElement('div');
+          lbl.className       = 'naked-pair-label';
+          lbl.textContent     = pair.scope;
+          lbl.style.background = color.label;
+          wrapper.appendChild(lbl);
+        });
+      });
+
+      const summary = document.getElementById('pair-summary');
+      if (pairs.length === 0) {
+        summary.textContent = '現在 Naked Pair はありません。';
+        summary.className   = 'pair-none';
+      } else {
+        const list = pairs.map(p => `${p.scope}（${p.nums.join(',')}）`).join('、 ');
+        summary.innerHTML = `<strong>${pairs.length}組</strong>のペアが見つかりました：${list}`;
+        summary.className = 'pair-found';
+      }
+    }
+
+    function clearPairHighlights() {
+      document.querySelectorAll('.cell-wrapper').forEach(w => {
+        NP_COLORS.forEach(c => w.classList.remove(c.cls));
+        w.querySelectorAll('.naked-pair-label').forEach(l => l.remove());
+      });
+      const summary = document.getElementById('pair-summary');
+      summary.textContent = '';
+      summary.className   = '';
+      activePairs = [];
+    }
+
+    // ==========================================
+    // 確定マス自動入力（Step 3 新規追加）
+    // ==========================================
+
+    /*
+     * fillCell(row, col, num)
+     * 指定マスに数字を書き込み、自動入力として青色にマークする。
+     * 候補オーバーレイも合わせてクリアする。
+     */
+    function fillCell(row, col, num) {
+      const input = document.querySelector(
+        `.cell[data-row="${row}"][data-col="${col}"]`
+      );
+      input.value = String(num);
+      input.classList.add('auto-filled');
+
+      // 自動入力済みのマスに候補を残さない
+      const candidatesEl = document.querySelector(
+        `.candidates[data-row="${row}"][data-col="${col}"]`
+      );
+      candidatesEl.querySelectorAll('span').forEach(s => s.textContent = '');
+    }
+
+    /*
+     * autoFill()
+     * 「候補が 1 つだけのマス」を繰り返し確定していくループ処理。
+     *
+     * ループの流れ:
+     *   1. 現在の盤面を読み取る
+     *   2. 全空きマスの候補を調べる
+     *      - 候補 0 個 → 矛盾あり: 警告してストップ
+     *      - 候補 1 個 → 確定: fillCell() で書き込む
+     *   3. 1周で1つも確定しなかったら終了
+     *   4. 確定した場合はもう1周（最大 MAX_LOOPS 回まで）
+     * 終了後: 何周・何マス確定したかをステータスに表示
+     */
+    function autoFill() {
+      const MAX_LOOPS = 30; // 無限ループ防止の上限
+      let totalFilled = 0;
+      let loopCount   = 0;
+      let hasContradiction = false;
+
+      for (let i = 0; i < MAX_LOOPS; i++) {
+        // 毎周、最新の盤面（直前の周で確定した値を含む）を読む
+        const grid = readBoard(true);
+        let filledThisRound = 0;
+
+        // labeled break: 矛盾を見つけたら二重ループを一気に抜ける
+        outerLoop: for (let row = 0; row < 9; row++) {
+          for (let col = 0; col < 9; col++) {
+            if (grid[row][col] !== 0) continue; // 入力済みはスキップ
+
+            const cands = getCandidates(grid, row, col);
+
+            if (cands.size === 0) {
+              // 候補が 0 個 = 盤面に矛盾がある
+              showStatus(
+                `矛盾を検出: ${row + 1}行${col + 1}列に入れられる数字がありません。` +
+                '入力を見直してください。',
+                'error'
+              );
+              hasContradiction = true;
+              break outerLoop;
+            }
+
+            if (cands.size === 1) {
+              // 候補が 1 個 = このマスは確定
+              fillCell(row, col, [...cands][0]);
+              filledThisRound++;
+            }
+          }
+        }
+
+        if (hasContradiction) break;
+
+        // 今周で 1 つも確定しなければ、これ以上進めない
+        if (filledThisRound === 0) break;
+
+        loopCount++;
+        totalFilled += filledThisRound;
+      }
+
+      // ─ 結果を表示 ─
+      if (!hasContradiction) {
+        if (totalFilled === 0) {
+          showStatus(
+            '確定できるマスがありませんでした（全マスの候補が 2 個以上あります）。',
+            'info'
+          );
+        } else {
+          showStatus(
+            `${loopCount} 周のループで計 ${totalFilled} マスを確定しました。`,
+            'success'
+          );
+          // 残りの空きマスの候補も更新して表示する
+          showCandidates();
+        }
+      }
+    }
+
+    /*
+     * resetBoard()
+     * 全マスを空にして、自動入力フラグ・候補表示・ステータスも初期化する。
+     */
+    function resetBoard() {
+      document.querySelectorAll('.cell').forEach(input => {
+        input.value = '';
+        input.classList.remove('auto-filled');
+      });
+      for (let r = 0; r < 9; r++)
+        for (let c = 0; c < 9; c++)
+          excludedCandidates[r][c].clear();
+      clearPairHighlights();
+      clearCandidates();
+      showStatus('', '');
+    }
+
+    // ==========================================
+    // ステータス表示（Step 3 新規追加）
+    // ==========================================
+
+    // ステータスエリアにメッセージを表示する
+    // type: 'success'（緑）/ 'error'（赤）/ 'info'（青）/ ''（非表示）
+    function showStatus(message, type) {
+      const el = document.getElementById('status');
+      el.textContent = message;
+      el.className   = type; // CSSクラスで色を切り替える
+    }
+
+    // ==========================================
+    // 一括入力・文字列化（新規追加）
+    // ==========================================
+
+    // サンプル問題（81文字）
+    const SAMPLE_PUZZLE =
+      '...26.7.168..7..9.19...45..82.1...4...46.2.9...5...3.28..9.3....74.4..5..3673.18..';
+
+    /*
+     * parseAndLoadString()
+     * テキストエリアの文字列をパースして盤面に反映する。
+     * ・改行・スペース・タブは読み飛ばす
+     * ・使える文字: 1〜9（数字）、. または 0（空マス）
+     * ・読み込んだ数字はヒント扱い（黒色 = auto-filled クラスなし）
+     */
+    function parseAndLoadString() {
+      const raw = document.getElementById('board-str').value;
+
+      // 空白類を除去してから処理する
+      const str = raw.replace(/\s/g, '');
+
+      // ── バリデーション ──
+      if (str.length !== 81) {
+        showStatus(
+          `文字数が正しくありません（${str.length} 文字）。81文字になるよう確認してください。`,
+          'error'
+        );
+        return;
+      }
+      if (!/^[0-9.]+$/.test(str)) {
+        showStatus(
+          '使用できる文字は 0〜9 と . のみです。それ以外の文字が含まれています。',
+          'error'
+        );
+        return;
+      }
+
+      // ── 現在の盤面をリセットしてから読み込む ──
+      resetBoard();
+
+      for (let i = 0; i < 81; i++) {
+        const ch  = str[i];
+        if (ch === '.' || ch === '0') continue; // 空マスはスキップ
+
+        const row   = Math.floor(i / 9);
+        const col   = i % 9;
+        const input = document.querySelector(
+          `.cell[data-row="${row}"][data-col="${col}"]`
+        );
+        // auto-filled クラスは付けない → ヒントとして黒色で表示
+        input.value = ch;
+      }
+
+      showStatus('盤面を読み込みました。', 'success');
+    }
+
+    /*
+     * stringifyBoard()
+     * 現在の盤面を 81 文字の文字列に変換してテキストエリアに出力する。
+     * 空マスは . で表現する。
+     */
+    function stringifyBoard() {
+      const grid = readBoard(true);
+      // grid は 9×9 の 2 次元配列。flat() で一次元にしてから変換
+      const str = grid.flat().map(n => (n === 0 ? '.' : String(n))).join('');
+      document.getElementById('board-str').value = str;
+      showStatus('盤面を文字列化しました（テキストエリアにコピーできます）。', 'success');
+    }
+
+    /*
+     * loadSample()
+     * サンプル問題の文字列をテキストエリアにセットして盤面に反映する。
+     */
+    function loadSample() {
+      document.getElementById('board-str').value = SAMPLE_PUZZLE;
+      parseAndLoadString();
+    }
+
+    // ==========================================
+    // OCR（Step 5a: 画像から数独を読み取る）
+    // ==========================================
+
+    let ocrImageURL   = null; // 「認識やり直し」用に最後にアップロードした画像URLを保持
+    let ocrResults    = null; // スライダー再判定のために全セルの結果をキャッシュする
+    let srcCanvasCache = null; // 切り出し位置調整のために元画像をキャッシュする
+
+    // ==========================================
+    // 切り出し位置調整（Step A / Step B）
+    // ==========================================
+
+    // スライダーの現在値を読み取り、切り出し領域のパラメータを返す
+    function getCropParams(imgW, imgH) {
+      const ox  = parseInt(document.getElementById('crop-ox').value);
+      const oy  = parseInt(document.getElementById('crop-oy').value);
+      const tr  = parseInt(document.getElementById('crop-tr').value);
+      const tb  = parseInt(document.getElementById('crop-tb').value);
+      const gap = parseFloat(document.getElementById('crop-gap').value);
+      const boardW = imgW - ox - tr;
+      const boardH = imgH - oy - tb;
+      const cellW  = boardW / 9;
+      const cellH  = boardH / 9;
+      return { ox, oy, tr, tb, gap, boardW, boardH, cellW, cellH };
+    }
+
+    // 指定セル (row, col) を srcCanvas から切り出して CELL_PX×CELL_PX の canvas を返す
+    function sliceCellCanvas(srcCanvas, row, col, CELL_PX) {
+      const MARGIN = 0.12;
+      const p = getCropParams(srcCanvas.width, srcCanvas.height);
+      // gap は各セル境界ごとに累積するオフセット（太い罫線の分だけ後列がずれる補正）
+      const sx = Math.round(p.ox + col * p.cellW + col * p.gap + p.cellW * MARGIN);
+      const sy = Math.round(p.oy + row * p.cellH + row * p.gap + p.cellH * MARGIN);
+      const sw = Math.max(1, Math.round(p.cellW * (1 - 2 * MARGIN)));
+      const sh = Math.max(1, Math.round(p.cellH * (1 - 2 * MARGIN)));
+      const c  = document.createElement('canvas');
+      c.width = c.height = CELL_PX;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, CELL_PX, CELL_PX);
+      return c;
+    }
+
+    // 元画像の上に 9×9 グリッド線（赤）を重ねて #grid-preview に描画する
+    function drawGridOverlay() {
+      if (!srcCanvasCache) return;
+      const canvas = document.getElementById('grid-preview');
+      const W = srcCanvasCache.width, H = srcCanvasCache.height;
+      canvas.width  = W;
+      canvas.height = H;
+      canvas.style.display = 'block';
+
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(srcCanvasCache, 0, 0);
+
+      const p = getCropParams(W, H);
+      ctx.save();
+      for (let i = 0; i <= 9; i++) {
+        ctx.lineWidth   = (i % 3 === 0) ? 3 : 1.5;
+        ctx.strokeStyle = (i % 3 === 0) ? 'rgba(220,38,38,0.9)' : 'rgba(220,38,38,0.55)';
+
+        // 縦線
+        const x = Math.round(p.ox + i * p.cellW + Math.min(i, 8) * p.gap);
+        ctx.beginPath(); ctx.moveTo(x, p.oy); ctx.lineTo(x, p.oy + p.boardH); ctx.stroke();
+
+        // 横線
+        const y = Math.round(p.oy + i * p.cellH + Math.min(i, 8) * p.gap);
+        ctx.beginPath(); ctx.moveTo(p.ox, y); ctx.lineTo(p.ox + p.boardW, y); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // OCR結果を保持したままサムネイルだけ再スライスして差し替える（Tesseract 再実行なし）
+    function redrawThumbnails() {
+      if (!srcCanvasCache) return;
+      const CELL_PX = 200;
+      document.querySelectorAll('.debug-cell').forEach(item => {
+        const row = parseInt(item.dataset.row);
+        const col = parseInt(item.dataset.col);
+        const oldCanvas = item.querySelector('canvas');
+        const newCanvas = sliceCellCanvas(srcCanvasCache, row, col, CELL_PX);
+        if (oldCanvas) item.replaceChild(newCanvas, oldCanvas);
+        else item.insertBefore(newCanvas, item.firstChild);
+      });
+    }
+
+    // スライダー値表示を更新する
+    function updateCropDisplay() {
+      [['crop-ox','px'],['crop-oy','px'],['crop-tr','px'],['crop-tb','px'],['crop-gap','px']].forEach(([id, unit]) => {
+        const v = parseFloat(document.getElementById(id).value);
+        document.getElementById(id + '-val').textContent = v + unit;
+      });
+    }
+
+    /*
+     * autoDetectBorders()
+     * 画像を走査して数独盤面の外枠を自動検出し、スライダーに反映する（Step B）
+     * 各行・列の「暗いピクセル率」が閾値を超えた最初の行/列を枠とみなす
+     */
+    function autoDetectBorders() {
+      if (!srcCanvasCache) return;
+      const W = srcCanvasCache.width, H = srcCanvasCache.height;
+      const ctx = srcCanvasCache.getContext('2d');
+      const d   = ctx.getImageData(0, 0, W, H).data;
+
+      const DARK = 100;     // 「暗い」とみなす輝度の上限
+      const RATIO = 0.25;   // この割合以上が暗ければ「盤面の枠線」と判定
+
+      function rowRatio(y) {
+        let cnt = 0;
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          if ((d[i] + d[i+1] + d[i+2]) / 3 <= DARK) cnt++;
+        }
+        return cnt / W;
+      }
+      function colRatio(x) {
+        let cnt = 0;
+        for (let y = 0; y < H; y++) {
+          const i = (y * W + x) * 4;
+          if ((d[i] + d[i+1] + d[i+2]) / 3 <= DARK) cnt++;
+        }
+        return cnt / H;
+      }
+
+      // 走査して最初に閾値を超えた行/列を枠とする
+      let topY = 0, bottomY = H - 1, leftX = 0, rightX = W - 1;
+      for (let y = 0; y < H / 2; y++)    { if (rowRatio(y) >= RATIO) { topY    = y; break; } }
+      for (let y = H - 1; y > H / 2; y--) { if (rowRatio(y) >= RATIO) { bottomY = y; break; } }
+      for (let x = 0; x < W / 2; x++)    { if (colRatio(x) >= RATIO) { leftX   = x; break; } }
+      for (let x = W - 1; x > W / 2; x--) { if (colRatio(x) >= RATIO) { rightX  = x; break; } }
+
+      const oxV  = leftX;
+      const oyV  = topY;
+      const trV  = W - rightX - 1;
+      const tbV  = H - bottomY - 1;
+
+      // スライダーの max を超える場合は max まで設定して警告
+      const clamp = (id, val) => {
+        const el = document.getElementById(id);
+        el.value = Math.min(val, parseInt(el.max));
+        return parseInt(el.value);
+      };
+      clamp('crop-ox', oxV); clamp('crop-oy', oyV);
+      clamp('crop-tr', trV); clamp('crop-tb', tbV);
+      document.getElementById('crop-gap').value = 0;
+
+      updateCropDisplay();
+      drawGridOverlay();
+      redrawThumbnails();
+
+      showStatus(
+        `自動検出: 上${oyV} 下${tbV} 左${oxV} 右${trV} px — グリッドを確認して微調整してください。`,
+        'info'
+      );
+    }
+
+    // 画像ファイルが選択またはドロップされたときの処理
+    async function handleImageFile(file) {
+      if (!file || !file.type.startsWith('image/')) {
+        showStatus('画像ファイル（JPG / PNG など）を選択してください。', 'error');
+        return;
+      }
+
+      // 前回の ObjectURL を解放してメモリリークを防ぐ
+      if (ocrImageURL) URL.revokeObjectURL(ocrImageURL);
+      ocrImageURL = URL.createObjectURL(file);
+
+      // プレビューを表示する
+      document.getElementById('ocr-preview').src = ocrImageURL;
+      document.getElementById('ocr-controls').style.display = 'flex';
+
+      await runOCR(ocrImageURL);
+    }
+
+    /*
+     * runOCR(imageUrl)
+     * 画像を 9×9 に分割し、Tesseract.js でセルごとに数字を認識する。
+     *
+     * 処理の流れ:
+     *   1. 画像を canvas に描画
+     *   2. Tesseract ワーカーを初期化（英語・1〜9 のみ・1 文字 PSM）
+     *   3. 各セルを「周囲 12% を除いた内側」で切り出し、100×100 にスケールアップ
+     *   4. ピクセルの平均明度で空白セルを判定 → 空白は OCR をスキップ
+     *   5. 非空白セルを Tesseract で認識
+     *   6. 結果を盤面に反映
+     */
+    async function runOCR(imageUrl) {
+      // ── (a) Tesseract.js が CDN から読み込めているか確認 ──
+      if (typeof Tesseract === 'undefined') {
+        showStatus(
+          'Tesseract.js の読み込みに失敗しました。インターネット接続を確認してページを再読み込みしてください。',
+          'error'
+        );
+        console.error('[OCR] Tesseract がグローバルに存在しません。CDN の読み込みを確認してください。');
+        return;
+      }
+
+      const retryBtn = document.getElementById('ocr-retry-btn');
+      const dropZone = document.getElementById('drop-zone');
+
+      retryBtn.disabled            = true;
+      dropZone.style.pointerEvents = 'none';
+      dropZone.style.opacity       = '0.5';
+      updateOCRProgress(0);
+
+      // ── (b) 画像を canvas に描画 ──
+      const img = new Image();
+      img.src = imageUrl;
+      try {
+        await new Promise((resolve, reject) => {
+          img.onload  = resolve;
+          img.onerror = () => reject(new Error('画像の読み込みに失敗しました。'));
+        });
+      } catch (err) {
+        showStatus(err.message, 'error');
+        console.error('[OCR] 画像読み込みエラー:', err);
+        retryBtn.disabled            = false;
+        dropZone.style.pointerEvents = '';
+        dropZone.style.opacity       = '';
+        return;
+      }
+
+      // (b) の確認ログ
+      console.log(`[OCR] ✅ 画像読み込み成功: ${img.naturalWidth} × ${img.naturalHeight} px`);
+
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width  = img.naturalWidth;
+      srcCanvas.height = img.naturalHeight;
+      srcCanvas.getContext('2d').drawImage(img, 0, 0);
+
+      // キャッシュ保存・自動外枠検出・グリッドオーバーレイ描画
+      srcCanvasCache = srcCanvas;
+      autoDetectBorders();
+      updateCropDisplay();
+      drawGridOverlay();
+
+      // ── (a) Tesseract ワーカーを初期化 ──
+      let worker;
+      try {
+        showStatus('Tesseract を初期化中…', 'info');
+        worker = await Tesseract.createWorker('eng');
+        await worker.setParameters({
+          tessedit_char_whitelist: '123456789',
+          tessedit_pageseg_mode  : getPSM(),
+        });
+        console.log('[OCR] ✅ Tesseract ワーカー初期化 OK');
+      } catch (err) {
+        showStatus(
+          `Tesseract の初期化に失敗しました: ${err.message}`,
+          'error'
+        );
+        console.error('[OCR] Tesseract 初期化エラー:', err);
+        retryBtn.disabled            = false;
+        dropZone.style.pointerEvents = '';
+        dropZone.style.opacity       = '';
+        return;
+      }
+
+      // ── (c) セル切り出し ──
+      const CELL_PX = 200;
+      const p = getCropParams(srcCanvas.width, srcCanvas.height);
+      console.log(`[OCR] セル分割: 盤面領域 ${p.boardW}×${p.boardH}px → セル約 ${p.cellW.toFixed(1)}×${p.cellH.toFixed(1)}px → ${CELL_PX}×${CELL_PX}px にスケールアップ`);
+
+      // デバッグサムネイルグリッドを初期化
+      const debugSection = document.getElementById('debug-section');
+      const debugCells   = document.getElementById('debug-cells');
+      debugSection.style.display = 'block';
+      debugCells.innerHTML = '';
+
+      /*
+       * MIN_OCR_RATIO: 純白（darkRatio がこれ未満）のセルだけ OCR をスキップ。
+       * スライダーの UI 閾値とは別物。0.3% に設定することで数字入りセルを絶対にスキップしない。
+       */
+      const MIN_OCR_RATIO = 0.003;
+
+      ocrResults = []; // グローバルキャッシュをリセット
+      let done = 0;
+
+      for (let row = 0; row < 9; row++) {
+        for (let col = 0; col < 9; col++) {
+          const cellCanvas = sliceCellCanvas(srcCanvas, row, col, CELL_PX);
+
+          const imageData = cellCanvas.getContext('2d').getImageData(0, 0, CELL_PX, CELL_PX);
+          // 明度 50 以下の暗いピクセルが全体の何%か（平均明度より誤判定が少ない）
+          const darkRatio = calcDarkPixelRatio(imageData);
+
+          let ocrText = null;
+          let ocrConf = null;
+          let result  = 0;
+
+          if (darkRatio < MIN_OCR_RATIO) {
+            // 純白に近いセル → 確実に空白なので OCR をスキップ
+            console.log(`[OCR] [${row},${col}] 純白スキップ（darkRatio=${(darkRatio*100).toFixed(3)}%）`);
+          } else {
+            // 前処理済み canvas で OCR を実行
+            const processedCanvas = preprocessCell(cellCanvas);
+            const { data } = await worker.recognize(processedCanvas);
+            ocrText = data.text.trim();
+            ocrConf = data.confidence;
+            let raw = ocrText.replace(/\s+/g, '');
+            result  = /^[1-9]$/.test(raw) ? parseInt(raw) : 0;
+
+            // 信頼度が低ければ二値化＋別 PSM で再試行し、より高いほうを採用
+            if (ocrConf < 70) {
+              const altPSM = getPSM() === '10' ? '8' : '10';
+              await worker.setParameters({ tessedit_pageseg_mode: altPSM });
+              const { data: data2 } = await worker.recognize(binarizeCell(cellCanvas));
+              await worker.setParameters({ tessedit_pageseg_mode: getPSM() });
+
+              if (data2.confidence > ocrConf) {
+                const raw2 = data2.text.trim().replace(/\s+/g, '');
+                const result2 = /^[1-9]$/.test(raw2) ? parseInt(raw2) : 0;
+                console.log(
+                  `[OCR] [${row},${col}] 再試行(PSM${altPSM}) conf=${data2.confidence.toFixed(1)}% ` +
+                  `raw="${data2.text.trim()}" → ${result2 || '?'} ← 採用`
+                );
+                ocrText = data2.text.trim();
+                ocrConf = data2.confidence;
+                result  = result2;
+              }
+            }
+
+            console.log(
+              `[OCR] [${row},${col}] darkRatio=${(darkRatio*100).toFixed(2)}% ` +
+              `raw="${ocrText}" conf=${ocrConf.toFixed(1)}% → ${result || '?'}`
+            );
+          }
+
+          // キャッシュに保存（スライダー変更時に Tesseract を再実行せず再判定するため）
+          ocrResults.push({ row, col, darkRatio, ocrText, ocrConf, result });
+
+          // data 属性付きでサムネイルをデバッググリッドに追加
+          addDebugCell(debugCells, cellCanvas, row, col, darkRatio, ocrConf, result);
+
+          done++;
+          updateOCRProgress(done, ocrResults.filter(r => r.ocrText !== null).length);
+        }
+      }
+
+      console.log('[OCR] ✅ 全セル処理完了。閾値を適用します。');
+      await worker.terminate();
+
+      // スライダーの現在値で閾値を適用して盤面に反映
+      applyThreshold(getThreshold());
+
+      retryBtn.disabled            = false;
+      dropZone.style.pointerEvents = '';
+      dropZone.style.opacity       = '';
+    }
+
+    // セル 1 個分のサムネイルをデバッググリッドに追加する
+    // data 属性に darkRatio・result・row・col を保存し applyThreshold から参照する
+    function addDebugCell(container, cellCanvas, row, col, darkRatio, conf, result) {
+      const item = document.createElement('div');
+      item.className          = 'debug-cell';
+      item.dataset.row        = row;
+      item.dataset.col        = col;
+      item.dataset.darkRatio  = darkRatio;
+      item.dataset.conf       = conf !== null && conf !== undefined ? conf : '';
+      item.dataset.result     = result;
+
+      const thin  = '1px solid #ccc';
+      const thick = '2px solid #555';
+      item.style.borderTop    = (row % 3 === 0) ? thick : thin;
+      item.style.borderLeft   = (col % 3 === 0) ? thick : thin;
+      item.style.borderBottom = (row === 8)      ? thick : thin;
+      item.style.borderRight  = (col === 8)      ? thick : thin;
+
+      item.appendChild(cellCanvas);
+
+      // ラベルは applyThreshold が書き込む（初期値はプレースホルダー）
+      const label = document.createElement('span');
+      label.className   = 'debug-label';
+      label.textContent = '…';
+      item.appendChild(label);
+
+      container.appendChild(item);
+    }
+
+    // 現在の PSM ラジオボタンの値を返す（'10' または '8'）
+    function getPSM() {
+      const checked = document.querySelector('input[name="psm"]:checked');
+      return checked ? checked.value : '10';
+    }
+
+    /*
+     * preprocessCell(rawCanvas)
+     * グレースケール化 → ヒストグラム正規化（コントラスト強調）→ 白余白追加
+     * Tesseract が数字を認識しやすいよう前処理する
+     */
+    function preprocessCell(rawCanvas) {
+      const PAD = 15;
+      const w = rawCanvas.width, h = rawCanvas.height;
+      const tmp = document.createElement('canvas');
+      tmp.width = w; tmp.height = h;
+      const tmpCtx = tmp.getContext('2d');
+      tmpCtx.drawImage(rawCanvas, 0, 0);
+      const imgData = tmpCtx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+
+      // グレースケール化して min/max を探す
+      const gray = new Uint8Array(w * h);
+      let minG = 255, maxG = 0;
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        const g = Math.round(0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2]);
+        gray[p] = g;
+        if (g < minG) minG = g;
+        if (g > maxG) maxG = g;
+      }
+
+      // ヒストグラム正規化: min→0, max→255 にストレッチ
+      const range = maxG - minG || 1;
+      for (let p = 0; p < gray.length; p++) {
+        const v = Math.round((gray[p] - minG) / range * 255);
+        const i = p * 4;
+        d[i] = d[i+1] = d[i+2] = v;
+        d[i+3] = 255;
+      }
+      tmpCtx.putImageData(imgData, 0, 0);
+
+      // 白余白を追加した出力 canvas を作成
+      const out = document.createElement('canvas');
+      out.width = w + PAD * 2; out.height = h + PAD * 2;
+      const outCtx = out.getContext('2d');
+      outCtx.fillStyle = '#fff';
+      outCtx.fillRect(0, 0, out.width, out.height);
+      outCtx.drawImage(tmp, PAD, PAD);
+      return out;
+    }
+
+    /*
+     * binarizeCell(rawCanvas)
+     * グレースケール化 → 閾値128で二値化（白黒）→ 白余白追加
+     * 低信頼度セルの再認識試行に使う
+     */
+    function binarizeCell(rawCanvas) {
+      const PAD = 15;
+      const w = rawCanvas.width, h = rawCanvas.height;
+      const tmp = document.createElement('canvas');
+      tmp.width = w; tmp.height = h;
+      const tmpCtx = tmp.getContext('2d');
+      tmpCtx.drawImage(rawCanvas, 0, 0);
+      const imgData = tmpCtx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const g = Math.round(0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2]);
+        const v = g < 128 ? 0 : 255;
+        d[i] = d[i+1] = d[i+2] = v;
+        d[i+3] = 255;
+      }
+      tmpCtx.putImageData(imgData, 0, 0);
+
+      const out = document.createElement('canvas');
+      out.width = w + PAD * 2; out.height = h + PAD * 2;
+      const outCtx = out.getContext('2d');
+      outCtx.fillStyle = '#fff';
+      outCtx.fillRect(0, 0, out.width, out.height);
+      outCtx.drawImage(tmp, PAD, PAD);
+      return out;
+    }
+
+    // 明度 50 以下の暗いピクセルが全体の何%かを返す（0.0〜1.0）
+    // 平均明度より罫線の影響を受けにくく、数字の有無を正確に判定できる
+    function calcDarkPixelRatio(imageData) {
+      const d = imageData.data;
+      const total = d.length / 4;
+      let dark = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if ((d[i] + d[i + 1] + d[i + 2]) / 3 <= 50) dark++;
+      }
+      return dark / total;
+    }
+
+    // 現在のスライダー値を 0.0〜1.0 の比率として返す
+    function getThreshold() {
+      return parseFloat(document.getElementById('dark-threshold').value) / 100;
+    }
+
+    /*
+     * applyThreshold(threshold)
+     * ocrResults キャッシュと darkRatio 閾値を使って盤面を更新する。
+     * Tesseract を再実行せずスライダー操作だけで即時再判定できる。
+     *
+     *   darkRatio >= threshold → 数字あり（OCR 結果を盤面に反映）
+     *   darkRatio <  threshold → 空白（盤面には反映しない）
+     */
+    function applyThreshold(threshold) {
+      if (!ocrResults) return;
+
+      const pct = (threshold * 100).toFixed(1);
+      document.getElementById('threshold-display').textContent = pct + '%';
+
+      // セル値・除外候補をクリア（新しい問題として扱う）
+      document.querySelectorAll('.cell').forEach(input => {
+        input.value = '';
+        input.classList.remove('auto-filled');
+      });
+      for (let r = 0; r < 9; r++)
+        for (let c = 0; c < 9; c++)
+          excludedCandidates[r][c].clear();
+      clearCandidates();
+
+      let count = 0;
+      document.querySelectorAll('.debug-cell').forEach(item => {
+        const darkRatio = parseFloat(item.dataset.darkRatio);
+        const result    = parseInt(item.dataset.result) || 0;
+        const label     = item.querySelector('.debug-label');
+        const isEmpty   = darkRatio < threshold;
+
+        const conf    = item.dataset.conf !== '' ? parseFloat(item.dataset.conf) : null;
+        const lowConf = conf !== null && conf < 70;
+
+        if (isEmpty) {
+          label.textContent  = '.';
+          label.style.color  = '#bbb';
+          item.style.outline = '';
+        } else if (result) {
+          const confStr      = conf !== null ? `/${conf.toFixed(0)}%` : '';
+          label.textContent  = `${result}${confStr}`;
+          label.style.color  = lowConf ? '#b45309' : '#111';
+          item.style.outline = lowConf ? '1px solid #fcd34d' : '';
+          // ヒントとして盤面に反映（auto-filled クラスなし → 黒文字）
+          const row   = parseInt(item.dataset.row);
+          const col   = parseInt(item.dataset.col);
+          document.querySelector(`.cell[data-row="${row}"][data-col="${col}"]`).value = String(result);
+          count++;
+        } else {
+          // darkRatio は閾値以上だが OCR で数字を取れなかった（誤認識候補）
+          const confStr      = conf !== null ? `/?${conf.toFixed(0)}%` : '?';
+          label.textContent  = confStr;
+          label.style.color  = '#dc2626';
+          item.style.outline = '1px solid #fca5a5';
+        }
+      });
+
+      showStatus(
+        `閾値 ${pct}% → ${count} 個認識。誤認識があれば閾値を調整するか手動修正してください。`,
+        count > 0 ? 'success' : 'info'
+      );
+    }
+
+    // 進捗バーとカウンターテキストを更新する
+    function updateOCRProgress(done, ocrRan) {
+      document.getElementById('ocr-progress').value = done;
+      const text = done === 0        ? ''
+                 : done < 81         ? `${done}/81（OCR実行: ${ocrRan}件）`
+                 :                     `完了（OCR実行: ${ocrRan}/81件）`;
+      document.getElementById('ocr-progress-text').textContent = text;
+      if (done > 0 && done < 81) showStatus(`認識中: ${done} / 81 セル`, 'info');
+    }
+
+    // ==========================================
+    // イベント登録・初期化
+    // ==========================================
+
+    document.getElementById('show-btn')        .addEventListener('click', showCandidates);
+    document.getElementById('auto-btn')        .addEventListener('click', autoFill);
+    document.getElementById('fill-single-btn') .addEventListener('click', fillSingleRemaining);
+    document.getElementById('find-pairs-btn')  .addEventListener('click', findNakedPairs);
+    document.getElementById('clear-pairs-btn') .addEventListener('click', clearPairHighlights);
+    document.getElementById('clear-btn')       .addEventListener('click', clearCandidates);
+    document.getElementById('reset-btn')   .addEventListener('click', resetBoard);
+    document.getElementById('read-btn')    .addEventListener('click', () => readBoard(false));
+    document.getElementById('load-str-btn').addEventListener('click', parseAndLoadString);
+    document.getElementById('save-str-btn').addEventListener('click', stringifyBoard);
+    document.getElementById('sample-btn')  .addEventListener('click', loadSample);
+
+    // OCR: 空白判定スライダー（OCR 再実行なしで即時再判定）
+    document.getElementById('dark-threshold').addEventListener('input', () => {
+      applyThreshold(getThreshold());
+    });
+
+    // 切り出し位置スライダー: リアルタイムでグリッド線とサムネイルを更新
+    ['crop-ox','crop-oy','crop-tr','crop-tb','crop-gap'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => {
+        updateCropDisplay();
+        drawGridOverlay();
+        redrawThumbnails();
+      });
+    });
+
+    // 自動外枠検出
+    document.getElementById('auto-detect-btn').addEventListener('click', autoDetectBorders);
+
+    // スライダーを全部0にリセット
+    document.getElementById('crop-reset-btn').addEventListener('click', () => {
+      ['crop-ox','crop-oy','crop-tr','crop-tb','crop-gap'].forEach(id => {
+        document.getElementById(id).value = 0;
+      });
+      updateCropDisplay();
+      drawGridOverlay();
+      redrawThumbnails();
+    });
+
+    // OCR: ファイル選択ダイアログ経由
+    document.getElementById('img-input').addEventListener('change', (e) => {
+      handleImageFile(e.target.files[0]);
+      e.target.value = ''; // 同じファイルをもう一度選択できるようリセット
+    });
+
+    // OCR: 認識やり直し（同じ画像で再実行）
+    document.getElementById('ocr-retry-btn').addEventListener('click', () => {
+      if (ocrImageURL) runOCR(ocrImageURL);
+    });
+
+    // OCR: ドラッグ＆ドロップ
+    const dropZoneEl = document.getElementById('drop-zone');
+    dropZoneEl.addEventListener('dragover', (e) => {
+      e.preventDefault(); // ブラウザのデフォルト動作（ファイルを開く）を抑制
+      dropZoneEl.classList.add('drag-over');
+    });
+    dropZoneEl.addEventListener('dragleave', () => {
+      dropZoneEl.classList.remove('drag-over');
+    });
+    dropZoneEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZoneEl.classList.remove('drag-over');
+      handleImageFile(e.dataTransfer.files[0]);
+    });
+
+    // ページ読み込み時に盤面を生成する
+    createBoard();
+  </script>
+
+</body>
+</html>
