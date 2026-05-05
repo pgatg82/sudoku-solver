@@ -201,6 +201,93 @@
       white-space: nowrap;
     }
 
+    /* 予約を探す / クリア */
+    #find-lc-btn        { background: #0f766e; color: #fff; }
+    #find-lc-btn:hover  { background: #0d6160; }
+    #clear-lc-btn       { background: #9ca3af; color: #fff; }
+    #clear-lc-btn:hover { background: #6b7280; }
+
+    /* Hidden Single を探す / 確定 / クリア */
+    #find-hs-btn        { background: #2e7d32; color: #fff; }
+    #find-hs-btn:hover  { background: #256427; }
+    #fill-hs-btn        { background: #388e3c; color: #fff; }
+    #fill-hs-btn:hover  { background: #2e7530; }
+    #clear-hs-btn       { background: #9ca3af; color: #fff; }
+    #clear-hs-btn:hover { background: #6b7280; }
+
+    /* Naked Triple を探す / クリア */
+    #find-nt-btn        { background: #7b1fa2; color: #fff; }
+    #find-nt-btn:hover  { background: #651a87; }
+    #clear-nt-btn       { background: #9ca3af; color: #fff; }
+    #clear-nt-btn:hover { background: #6b7280; }
+
+    /* Locked Candidates: 予約成立マス（ティール）*/
+    .lc-locked    { background: #E0F2F1 !important; box-shadow: inset 0 0 0 2px #00897B; }
+    /* Locked Candidates: 除外可能マス（薄い赤枠）*/
+    .lc-elim-cell { background: #FFEBEE !important; box-shadow: inset 0 0 0 2px #EF9A9A; }
+    /* 除外可能な候補数字を赤で示す（×とは別 — ロジックで消せる数字）*/
+    .candidates span.lc-elim {
+      color: #C62828;
+      font-weight: bold;
+    }
+
+    /* Hidden Single: 確定候補マス（緑枠）*/
+    .hs-cell { background: #E8F5E9 !important; box-shadow: inset 0 0 0 2px #43A047; }
+    /* Hidden Single: 確定候補の数字を緑太字で示す */
+    .candidates span.hs-num {
+      color: #2E7D32;
+      font-weight: bold;
+    }
+
+    /* Naked Triple: 3国同盟マス（紫枠）*/
+    .nt-cell      { background: #F3E5F5 !important; box-shadow: inset 0 0 0 2px #AB47BC; }
+    /* Naked Triple: 除外可能マス（薄い赤枠）*/
+    .nt-elim-cell { background: #FFEBEE !important; box-shadow: inset 0 0 0 2px #EF9A9A; }
+    /* Naked Triple: 除外可能な候補数字を赤で示す */
+    .candidates span.nt-elim {
+      color: #C62828;
+      font-weight: bold;
+    }
+
+    /* 予約検出結果サマリー */
+    #lc-summary {
+      margin-top: 6px;
+      font-size: 0.84rem;
+      text-align: center;
+      max-width: min(90vw, 450px);
+      min-height: 1.2em;
+      line-height: 1.6;
+      word-break: break-all;
+    }
+    #lc-summary.lc-found { color: #134e4a; }
+    #lc-summary.lc-none  { color: #9ca3af; font-style: italic; }
+
+    /* Hidden Single 検出結果サマリー */
+    #hs-summary {
+      margin-top: 6px;
+      font-size: 0.84rem;
+      text-align: center;
+      max-width: min(90vw, 450px);
+      min-height: 1.2em;
+      line-height: 1.6;
+      word-break: break-all;
+    }
+    #hs-summary.hs-found { color: #1b5e20; }
+    #hs-summary.hs-none  { color: #9ca3af; font-style: italic; }
+
+    /* Naked Triple 検出結果サマリー */
+    #nt-summary {
+      margin-top: 6px;
+      font-size: 0.84rem;
+      text-align: center;
+      max-width: min(90vw, 450px);
+      min-height: 1.2em;
+      line-height: 1.6;
+      word-break: break-all;
+    }
+    #nt-summary.nt-found { color: #4a148c; }
+    #nt-summary.nt-none  { color: #9ca3af; font-style: italic; }
+
     /* ペア検出結果サマリー */
     #pair-summary {
       margin-top: 8px;
@@ -593,6 +680,13 @@
     <button id="fill-single-btn">残り1候補を確定</button>
     <button id="find-pairs-btn">ペアを探す</button>
     <button id="clear-pairs-btn">ペアをクリア</button>
+    <button id="find-lc-btn">予約を探す</button>
+    <button id="clear-lc-btn">予約をクリア</button>
+    <button id="find-hs-btn">Hidden Singleを探す</button>
+    <button id="fill-hs-btn">Hidden Singleを全て確定</button>
+    <button id="clear-hs-btn">Hidden Singleをクリア</button>
+    <button id="find-nt-btn">3国同盟を探す</button>
+    <button id="clear-nt-btn">3国同盟をクリア</button>
     <button id="clear-btn">候補をクリア</button>
     <button id="reset-btn">リセット</button>
     <button id="read-btn">盤面を読み取る</button>
@@ -601,6 +695,9 @@
   <!-- 自動入力の結果・矛盾検知のメッセージを表示する -->
   <p id="status"></p>
   <div id="pair-summary"></div>
+  <div id="lc-summary"></div>
+  <div id="hs-summary"></div>
+  <div id="nt-summary"></div>
   <p id="hint">「盤面を読み取る」はコンソールに配列を出力します</p>
 
   <!-- デバッグ: OCR で切り出した 81 セルのサムネイル一覧（JS で表示） -->
@@ -624,6 +721,8 @@
 
     // Naked Pair ハイライト用データ
     let activePairs = [];
+    let activeHS = [];   // Hidden Single 検出結果
+    let activeNT = [];   // Naked Triple 検出結果
     const NP_COLORS = [
       { cls: 'np-1', label: '#F57C00' },
       { cls: 'np-2', label: '#7B1FA2' },
@@ -984,6 +1083,447 @@
     }
 
     // ==========================================
+    // Locked Candidates（予約）検出・ハイライト
+    // ==========================================
+
+    let activeLC = [];
+
+    const BLOCK_LABEL = [
+      ['左上', '中上', '右上'],
+      ['左中', '中央', '右中'],
+      ['左下', '中下', '右下'],
+    ];
+
+    /*
+     * findLockedCandidates()
+     *
+     * Type 1（ブロック→行/列）:
+     *   ブロック内でその数字の候補が特定の行/列に限定 →
+     *   その行/列の他ブロックにある同じ数字の候補を除外可能
+     *
+     * Type 2（行/列→ブロック）:
+     *   行/列内でその数字の候補が特定のブロックに限定 →
+     *   そのブロックの他の行/列にある同じ数字の候補を除外可能
+     */
+    function findLockedCandidates() {
+      const hasAny = [...document.querySelectorAll('.candidates span')]
+        .some(s => s.textContent !== '');
+      if (!hasAny) {
+        showStatus('先に「候補を表示」してください。', 'error');
+        return;
+      }
+
+      const grid    = readBoard(true);
+      const results = [];
+
+      // num を effective candidate として持つセルを返す
+      function cellsWithNum(cells, num) {
+        return cells.filter(({r, c}) => getEffectiveCandidates(grid, r, c).has(num));
+      }
+
+      // ── Type 1: ブロック → 行/列 ──
+      for (let br = 0; br < 3; br++) {
+        for (let bc = 0; bc < 3; bc++) {
+          const blockCells = [];
+          for (let dr = 0; dr < 3; dr++)
+            for (let dc = 0; dc < 3; dc++)
+              blockCells.push({ r: br * 3 + dr, c: bc * 3 + dc });
+
+          for (let num = 1; num <= 9; num++) {
+            const locked = cellsWithNum(blockCells, num);
+            if (locked.length === 0) continue;
+
+            const rowSet = new Set(locked.map(x => x.r));
+            const colSet = new Set(locked.map(x => x.c));
+
+            if (rowSet.size === 1) {
+              const lr = [...rowSet][0];
+              const elim = cellsWithNum(
+                Array.from({length: 9}, (_, c) => ({r: lr, c}))
+                  .filter(({c}) => Math.floor(c / 3) !== bc),
+                num
+              );
+              if (elim.length > 0)
+                results.push({
+                  locked, elim, num, type: 'block→row',
+                  desc : `${BLOCK_LABEL[br][bc]}ブロックの ${num} は${lr + 1}行目に限定 → ${lr + 1}行目の他マスの ${num} を除外可能`,
+                  tag  : `${BLOCK_LABEL[br][bc]}B:${num}→${lr + 1}行目（${elim.length}マス除外可能）`,
+                });
+            }
+
+            if (colSet.size === 1) {
+              const lc = [...colSet][0];
+              const elim = cellsWithNum(
+                Array.from({length: 9}, (_, r) => ({r, c: lc}))
+                  .filter(({r}) => Math.floor(r / 3) !== br),
+                num
+              );
+              if (elim.length > 0)
+                results.push({
+                  locked, elim, num, type: 'block→col',
+                  desc : `${BLOCK_LABEL[br][bc]}ブロックの ${num} は${lc + 1}列目に限定 → ${lc + 1}列目の他マスの ${num} を除外可能`,
+                  tag  : `${BLOCK_LABEL[br][bc]}B:${num}→${lc + 1}列目（${elim.length}マス除外可能）`,
+                });
+            }
+          }
+        }
+      }
+
+      // ── Type 2: 行 → ブロック ──
+      for (let r = 0; r < 9; r++) {
+        const rowCells = Array.from({length: 9}, (_, c) => ({r, c}));
+        for (let num = 1; num <= 9; num++) {
+          const locked = cellsWithNum(rowCells, num);
+          if (locked.length === 0) continue;
+          const bcs = new Set(locked.map(x => Math.floor(x.c / 3)));
+          if (bcs.size !== 1) continue;
+          const bc = [...bcs][0], br = Math.floor(r / 3);
+          const elim = cellsWithNum(
+            Array.from({length: 3}, (_, dr) =>
+              Array.from({length: 3}, (_, dc) => ({r: br*3+dr, c: bc*3+dc}))
+            ).flat().filter(x => x.r !== r),
+            num
+          );
+          if (elim.length > 0)
+            results.push({
+              locked, elim, num, type: 'row→block',
+              desc : `${r + 1}行目の ${num} は${BLOCK_LABEL[br][bc]}ブロックに限定 → 同ブロックの他マスの ${num} を除外可能`,
+              tag  : `行${r + 1}:${num}→${BLOCK_LABEL[br][bc]}B（${elim.length}マス除外可能）`,
+            });
+        }
+      }
+
+      // ── Type 2: 列 → ブロック ──
+      for (let c = 0; c < 9; c++) {
+        const colCells = Array.from({length: 9}, (_, r) => ({r, c}));
+        for (let num = 1; num <= 9; num++) {
+          const locked = cellsWithNum(colCells, num);
+          if (locked.length === 0) continue;
+          const brs = new Set(locked.map(x => Math.floor(x.r / 3)));
+          if (brs.size !== 1) continue;
+          const br = [...brs][0], bc = Math.floor(c / 3);
+          const elim = cellsWithNum(
+            Array.from({length: 3}, (_, dr) =>
+              Array.from({length: 3}, (_, dc) => ({r: br*3+dr, c: bc*3+dc}))
+            ).flat().filter(x => x.c !== c),
+            num
+          );
+          if (elim.length > 0)
+            results.push({
+              locked, elim, num, type: 'col→block',
+              desc : `${c + 1}列目の ${num} は${BLOCK_LABEL[br][bc]}ブロックに限定 → 同ブロックの他マスの ${num} を除外可能`,
+              tag  : `列${c + 1}:${num}→${BLOCK_LABEL[br][bc]}B（${elim.length}マス除外可能）`,
+            });
+        }
+      }
+
+      clearLCHighlights();
+      activeLC = results;
+
+      // ── ハイライトを適用 ──
+      results.forEach(({locked, elim, num}) => {
+        locked.forEach(({r, c}) => {
+          document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`)
+            .classList.add('lc-locked');
+        });
+        elim.forEach(({r, c}) => {
+          const w = document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`);
+          w.classList.add('lc-elim-cell');
+          const span = w.querySelector(`.candidates span[data-num="${num}"]`);
+          if (span && span.textContent) span.classList.add('lc-elim');
+        });
+      });
+
+      // ── サマリー表示 ──
+      const summary = document.getElementById('lc-summary');
+      if (results.length === 0) {
+        summary.textContent = '現在 Locked Candidates はありません。';
+        summary.className   = 'lc-none';
+      } else {
+        const tags = results.map(r => r.tag).join('　');
+        summary.innerHTML =
+          `<strong>${results.length}個</strong>の予約が見つかりました：` +
+          `<br><span style="font-size:0.78em;line-height:1.8">${tags}</span>`;
+        summary.className = 'lc-found';
+      }
+    }
+
+    function clearLCHighlights() {
+      document.querySelectorAll('.lc-locked, .lc-elim-cell').forEach(w =>
+        w.classList.remove('lc-locked', 'lc-elim-cell')
+      );
+      document.querySelectorAll('.candidates span.lc-elim').forEach(s =>
+        s.classList.remove('lc-elim')
+      );
+      const summary = document.getElementById('lc-summary');
+      summary.textContent = '';
+      summary.className   = '';
+      activeLC = [];
+    }
+
+    // ==========================================
+    // Hidden Single 検出
+    // ==========================================
+
+    /*
+     * グループ（行・列・ブロック）の中で、ある数字の候補が1マスにしかない場合を
+     * Hidden Single と呼ぶ。それを検出してハイライトする。
+     */
+    function findHiddenSingles() {
+      const hasAny = [...document.querySelectorAll('.candidates span')]
+        .some(s => s.textContent !== '');
+      if (!hasAny) { showStatus('先に「候補を表示」してください。', 'error'); return; }
+
+      const grid = readBoard(true);
+
+      // グループ定義: 行・列・ブロック
+      const groups = [];
+      for (let i = 0; i < 9; i++) {
+        // 行
+        const rowCells = [];
+        for (let c = 0; c < 9; c++) rowCells.push([i, c]);
+        groups.push({ type: 'row', idx: i, cells: rowCells });
+        // 列
+        const colCells = [];
+        for (let r = 0; r < 9; r++) colCells.push([r, i]);
+        groups.push({ type: 'col', idx: i, cells: colCells });
+        // ブロック
+        const br = Math.floor(i / 3) * 3, bc = (i % 3) * 3;
+        const blkCells = [];
+        for (let dr = 0; dr < 3; dr++)
+          for (let dc = 0; dc < 3; dc++)
+            blkCells.push([br + dr, bc + dc]);
+        groups.push({ type: 'block', idx: i, cells: blkCells });
+      }
+
+      // 重複排除用キー
+      const seenKey = new Set();
+      const results = [];
+
+      for (const group of groups) {
+        for (let digit = 1; digit <= 9; digit++) {
+          // このグループ内で digit を候補に持つマスを収集
+          const possible = group.cells.filter(([r, c]) => {
+            const cands = getEffectiveCandidates(grid, r, c);
+            return cands.has(digit);
+          });
+          if (possible.length !== 1) continue;
+
+          const [r, c] = possible[0];
+          const key = `${r},${c},${digit}`;
+          if (seenKey.has(key)) continue;
+          seenKey.add(key);
+
+          // グループ名
+          let groupName;
+          if (group.type === 'row')   groupName = `${r + 1}行目`;
+          else if (group.type === 'col')  groupName = `${c + 1}列目`;
+          else groupName = `${BLOCK_LABEL[Math.floor(r/3)][Math.floor(c/3)]}ブロック`;
+
+          results.push({ r, c, digit, groupName });
+        }
+      }
+
+      clearHSHighlights();
+      activeHS = results;
+
+      if (results.length === 0) {
+        const summary = document.getElementById('hs-summary');
+        summary.textContent = 'Hidden Singleは見つかりませんでした。';
+        summary.className = 'hs-none';
+        return;
+      }
+
+      // ハイライト適用
+      for (const { r, c, digit } of results) {
+        const wrapper = document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`);
+        if (wrapper) wrapper.classList.add('hs-cell');
+        const span = document.querySelector(
+          `.candidates[data-row="${r}"][data-col="${c}"] span[data-num="${digit}"]`
+        );
+        if (span) span.classList.add('hs-num');
+      }
+
+      // サマリー
+      const summary = document.getElementById('hs-summary');
+      const lines = results.map(({ r, c, digit, groupName }) =>
+        `${groupName}の${digit}はR${r+1}C${c+1}のみ → 確定可能`
+      );
+      summary.innerHTML = lines.join('<br>');
+      summary.className = 'hs-found';
+    }
+
+    function clearHSHighlights() {
+      document.querySelectorAll('.hs-cell').forEach(w => w.classList.remove('hs-cell'));
+      document.querySelectorAll('.candidates span.hs-num').forEach(s => s.classList.remove('hs-num'));
+      const summary = document.getElementById('hs-summary');
+      summary.textContent = '';
+      summary.className = '';
+      activeHS = [];
+    }
+
+    /*
+     * activeHS に入っている Hidden Single を全て確定入力する。
+     */
+    function fillAllHiddenSingles() {
+      if (activeHS.length === 0) {
+        showStatus('先に「Hidden Singleを探す」を実行してください。', 'error');
+        return;
+      }
+      let count = 0;
+      for (const { r, c, digit } of activeHS) {
+        const input = document.querySelector(`.cell[data-row="${r}"][data-col="${c}"]`);
+        if (input && input.value === '') {
+          fillCell(r, c, digit);
+          count++;
+        }
+      }
+      clearHSHighlights();
+      showStatus(`Hidden Single: ${count}マスを確定しました。`, 'success');
+    }
+
+    // ==========================================
+    // Naked Triple 検出
+    // ==========================================
+
+    /*
+     * グループ内で3マスの候補の和集合がちょうど {d1, d2, d3} の3つになる組み合わせ
+     * を Naked Triple と呼ぶ。その3数字を他のマスから消せる。
+     */
+    function findNakedTriples() {
+      const hasAny = [...document.querySelectorAll('.candidates span')]
+        .some(s => s.textContent !== '');
+      if (!hasAny) { showStatus('先に「候補を表示」してください。', 'error'); return; }
+
+      const grid = readBoard(true);
+
+      const groups = [];
+      for (let i = 0; i < 9; i++) {
+        const rowCells = [];
+        for (let c = 0; c < 9; c++) rowCells.push([i, c]);
+        groups.push({ type: 'row', idx: i, cells: rowCells });
+
+        const colCells = [];
+        for (let r = 0; r < 9; r++) colCells.push([r, i]);
+        groups.push({ type: 'col', idx: i, cells: colCells });
+
+        const br = Math.floor(i / 3) * 3, bc = (i % 3) * 3;
+        const blkCells = [];
+        for (let dr = 0; dr < 3; dr++)
+          for (let dc = 0; dc < 3; dc++)
+            blkCells.push([br + dr, bc + dc]);
+        groups.push({ type: 'block', idx: i, cells: blkCells });
+      }
+
+      const seenKey = new Set();
+      const results = [];
+
+      for (const group of groups) {
+        // 候補が 2〜3 個のマス（確定済みは 0 個なので除外される）
+        const candidates = group.cells.map(([r, c]) => ({
+          r, c, cands: getEffectiveCandidates(grid, r, c)
+        })).filter(x => x.cands.size >= 2 && x.cands.size <= 3);
+
+        // C(n,3) の組み合わせを試す
+        for (let a = 0; a < candidates.length - 2; a++) {
+          for (let b = a + 1; b < candidates.length - 1; b++) {
+            for (let cc = b + 1; cc < candidates.length; cc++) {
+              const trio = [candidates[a], candidates[b], candidates[cc]];
+              const union = new Set([
+                ...trio[0].cands,
+                ...trio[1].cands,
+                ...trio[2].cands,
+              ]);
+              if (union.size !== 3) continue;
+
+              // 重複排除キー（セル座標を正規化して使う）
+              const cellKey = trio.map(x => `${x.r},${x.c}`).sort().join('|');
+              const tripleKey = `${cellKey}:${[...union].sort().join(',')}`;
+              if (seenKey.has(tripleKey)) continue;
+              seenKey.add(tripleKey);
+
+              // 除外可能なマスを探す（同じグループ内の残りセル）
+              const trioCells = new Set(trio.map(x => `${x.r},${x.c}`));
+              const elimCells = [];
+              for (const [r, c] of group.cells) {
+                if (trioCells.has(`${r},${c}`)) continue;
+                const cands = getEffectiveCandidates(grid, r, c);
+                const elimDigits = [...union].filter(d => cands.has(d));
+                if (elimDigits.length > 0) {
+                  elimCells.push({ r, c, elimDigits });
+                }
+              }
+
+              // グループ名
+              const [{ r: r0, c: c0 }] = trio;
+              let groupName;
+              if (group.type === 'row')   groupName = `${r0 + 1}行目`;
+              else if (group.type === 'col')  groupName = `${c0 + 1}列目`;
+              else groupName = `${BLOCK_LABEL[Math.floor(r0/3)][Math.floor(c0/3)]}ブロック`;
+
+              results.push({ trio, union: [...union].sort(), elimCells, groupName });
+            }
+          }
+        }
+      }
+
+      clearNTHighlights();
+      activeNT = results;
+
+      if (results.length === 0) {
+        const summary = document.getElementById('nt-summary');
+        summary.textContent = 'Naked Tripleは見つかりませんでした。';
+        summary.className = 'nt-none';
+        return;
+      }
+
+      // ハイライト適用
+      for (const { trio, union, elimCells } of results) {
+        for (const { r, c } of trio) {
+          const wrapper = document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`);
+          if (wrapper && !wrapper.classList.contains('nt-elim-cell'))
+            wrapper.classList.add('nt-cell');
+        }
+        for (const { r, c, elimDigits } of elimCells) {
+          const wrapper = document.querySelector(`.cell-wrapper[data-row="${r}"][data-col="${c}"]`);
+          if (wrapper) {
+            wrapper.classList.remove('nt-cell');
+            wrapper.classList.add('nt-elim-cell');
+          }
+          for (const d of elimDigits) {
+            const span = document.querySelector(
+              `.candidates[data-row="${r}"][data-col="${c}"] span[data-num="${d}"]`
+            );
+            if (span) span.classList.add('nt-elim');
+          }
+        }
+      }
+
+      // サマリー
+      const summary = document.getElementById('nt-summary');
+      const lines = results.map(({ trio, union, elimCells, groupName }) => {
+        const cellList = trio.map(({ r, c }) => `R${r+1}C${c+1}`).join(',');
+        const elimCount = elimCells.reduce((s, x) => s + x.elimDigits.length, 0);
+        return `${groupName} ${cellList}の{${union.join(',')}} → ${elimCount}個除外可能`;
+      });
+      summary.innerHTML = lines.join('<br>');
+      summary.className = 'nt-found';
+    }
+
+    function clearNTHighlights() {
+      document.querySelectorAll('.nt-cell, .nt-elim-cell').forEach(w =>
+        w.classList.remove('nt-cell', 'nt-elim-cell')
+      );
+      document.querySelectorAll('.candidates span.nt-elim').forEach(s =>
+        s.classList.remove('nt-elim')
+      );
+      const summary = document.getElementById('nt-summary');
+      summary.textContent = '';
+      summary.className = '';
+      activeNT = [];
+    }
+
+    // ==========================================
     // 確定マス自動入力（Step 3 新規追加）
     // ==========================================
 
@@ -1096,6 +1636,9 @@
         for (let c = 0; c < 9; c++)
           excludedCandidates[r][c].clear();
       clearPairHighlights();
+      clearLCHighlights();
+      clearHSHighlights();
+      clearNTHighlights();
       clearCandidates();
       showStatus('', '');
     }
@@ -1691,6 +2234,10 @@
       for (let r = 0; r < 9; r++)
         for (let c = 0; c < 9; c++)
           excludedCandidates[r][c].clear();
+      clearPairHighlights();
+      clearLCHighlights();
+      clearHSHighlights();
+      clearNTHighlights();
       clearCandidates();
 
       let count = 0;
@@ -1751,6 +2298,13 @@
     document.getElementById('fill-single-btn') .addEventListener('click', fillSingleRemaining);
     document.getElementById('find-pairs-btn')  .addEventListener('click', findNakedPairs);
     document.getElementById('clear-pairs-btn') .addEventListener('click', clearPairHighlights);
+    document.getElementById('find-lc-btn')     .addEventListener('click', findLockedCandidates);
+    document.getElementById('clear-lc-btn')    .addEventListener('click', clearLCHighlights);
+    document.getElementById('find-hs-btn')     .addEventListener('click', findHiddenSingles);
+    document.getElementById('fill-hs-btn')     .addEventListener('click', fillAllHiddenSingles);
+    document.getElementById('clear-hs-btn')    .addEventListener('click', clearHSHighlights);
+    document.getElementById('find-nt-btn')     .addEventListener('click', findNakedTriples);
+    document.getElementById('clear-nt-btn')    .addEventListener('click', clearNTHighlights);
     document.getElementById('clear-btn')       .addEventListener('click', clearCandidates);
     document.getElementById('reset-btn')   .addEventListener('click', resetBoard);
     document.getElementById('read-btn')    .addEventListener('click', () => readBoard(false));
